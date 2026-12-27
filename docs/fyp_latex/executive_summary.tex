@@ -1,0 +1,32 @@
+% ==============================
+% Executive Summary
+% ==============================
+
+\chapter*{Executive Summary}
+\addcontentsline{toc}{chapter}{Executive Summary}
+
+Sequencing machines now produce protein amino-acid sequences faster than experimental biologists can determine what those proteins actually do inside a cell. Manual curation in databases such as UniProt lags well behind sequence discovery, which is why the Critical Assessment of Functional Annotation (CAFA) benchmark evaluates computational methods that assign standardized Gene Ontology (GO) terms directly from sequence data. Those terms fall into three sub-ontologies: Molecular Function (MF), Biological Process (BP), and Cellular Component (CC). Most strong CAFA pipelines, however, stay trapped inside offline Kaggle notebooks, command-line alignment scripts, or compressed multi-gigabyte submission files. Students and bench researchers who simply want to check a FASTA sequence, inspect ranked annotations, or compare model revisions have no straightforward web workspace for doing so.
+
+This project documents \textbf{HelixScope}, a full-stack web platform built around four iterative generations of CAFA-6 modeling (V1 through V4). Offline training on official Kaggle CAFA-6 data covered 82,404 training proteins, 224,309 test proteins, and 40,122 candidate GO terms. Starting from a fast $k$-mer and taxonomy baseline (V1, proxy wFmax~$= 0.3572$), subsequent iterations added an ESM-2 gated ensemble (V2, $0.4411$), a dual-seed multi-PLM fusion model incorporating ESM-C (V3, $0.4483$ raw and $0.4504$ export-equivalent), and a final ensemble combining V3 scores with DIAMOND sequence alignment and a 5,000-term GO co-occurrence graph (V4, proxy wFmax~$= 0.4942$, split into MF~$= 0.5635$, BP~$= 0.3880$, and CC~$= 0.5311$ on a 4,000-protein grouped holdout).
+
+Inside the repository, two coordinated Flask web applications share the same research artifacts. The primary edition pairs a React~19, Vite~8, and Tailwind CSS~v4 single-page application (\texttt{cafa6-frontend/}) with a JWT-authenticated Flask API (\texttt{cafa6-backend/}) backed by MongoDB Atlas, falling back automatically to local JSON files under \texttt{db/*.json} when the remote cluster is unreachable. At prediction time, \texttt{CAFAPredictor} checks exact protein ID and SHA-256 sequence matches against the bundled V4 preview table (\texttt{precomputed\_v4}), applies 3-mer Jaccard homology transfer when similarity reaches at least $0.30$ (\texttt{homology\_transfer}), and runs a trained 2,400-term PyTorch MLP head over mean-pooled 1,280-dimensional \texttt{facebook/esm2\_t33\_650M\_UR50D} embeddings (\texttt{esm2\_head}). If PyTorch or the encoder cannot load, the backend emits an amino-acid composition heuristic tagged as \texttt{composition\_fallback} with an explicit warning banner so heuristic guesses never impersonate neural output.
+
+A companion reference edition (\texttt{cafa v4/}) preserves an earlier SQLAlchemy-based architecture using Flask-Login sessions, CSRF tokens, \texttt{scrypt} password hashing, SQLite or MySQL~8 storage, strict IUPAC FASTA batch validation (up to 25 records and 10,000 residues each), audit logging, CAFA-compatible TSV/JSON export, a streaming WAL-mode SQLite indexer for the full 224,309-protein submission, and eight \texttt{pytest} integration tests. Both interfaces separate researcher workflows from administrator controls and display grouped-holdout caveats plainly rather than claiming external benchmark wins without matched validation IDs.
+
+\vspace{0.7cm}
+
+\noindent\textbf{Keywords:} CAFA-6, Protein Function Prediction, Gene Ontology, ESM-2, DIAMOND, Flask, React, Multi-Label Classification, Web Bioinformatics.
+
+\vspace{0.5cm}
+
+\noindent\textbf{Summary of Verified Repository Metrics:}
+\begin{itemize}[leftmargin=*, noitemsep]
+    \item Dataset scope in offline training: 82,404 train proteins, 224,309 test proteins, 40,122 candidate GO terms
+    \item Best holdout score (V4 ensemble): mean wFmax $0.4942$ (MF $0.5635$, BP $0.3880$, CC $0.5311$)
+    \item Live neural head: PyTorch MLP ($1280 \to 512 \to 2400$; 1,200 BP, 700 MF, 500 CC terms)
+    \item Protein encoder: \texttt{facebook/esm2\_t33\_650M\_UR50D} (mean-pooled, truncated at 1,022 residues)
+    \item Local GO dictionary: 51,986 entries in \texttt{go\_terms.json} (10,608 flagged as obsolete)
+    \item Bundled V4 preview file: 17 proteins, 2,000 term rows in \texttt{submission\_v4\_preview.tsv}
+    \item REST endpoints implemented: 14 in \texttt{cafa6-backend} and 24 in \texttt{cafa v4}
+    \item Verification assets: 8 integration tests in \texttt{cafa v4/tests/test\_api.py} plus \texttt{check\_model.py}
+\end{itemize}

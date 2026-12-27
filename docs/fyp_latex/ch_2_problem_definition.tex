@@ -1,0 +1,103 @@
+% ==============================
+% Chapter 2 -- Problem Definition
+% ==============================
+
+\chapter{Problem Definition}
+\label{ch:problem_def}
+
+% --------------------------------
+% 2.1 Problem Statement
+% --------------------------------
+
+\section{Problem Statement}
+
+Automated protein function prediction is best understood as a large-scale, imbalanced, hierarchical multi-label classification problem. In the CAFA-6 dataset used here, each input amino-acid string must be scored against 40,122 candidate Gene Ontology terms spread across MF, BP, and CC. Any individual protein typically carries only a few dozen to a couple of hundred positive labels, leaving well over 99\% of entries negative. That sparsity breaks naive accuracy measures and makes a single global probability cutoff useless: a threshold of $0.50$ or $0.70$ removes most valid Biological Process predictions, whose validation-optimal cutoffs sit down around $0.23$--$0.26$.
+
+Compounding the label imbalance is the uneven nature of biological evidence. Sequence-alignment tools such as BLAST and DIAMOND excel when a close homolog already exists in the training database, yet miss distant relatives sharing low identity. Neural protein language models generalize better to novel sequences, yet a standalone MLP head trained on the top 2,400 labels lacks both alignment precision and rare-term coverage.
+
+A second set of obstacles is purely engineering and usability. Even after competitive CAFA pipelines are built in Kaggle notebooks, they remain awkward for everyday inspection. Biologists cannot easily paste a FASTA record, check amino-acid syntax, search GO definitions, filter MF/BP/CC subsets, or export tidy spreadsheets without running scripts. Worse, prototype web apps sometimes silently fall back to heuristic guesses when PyTorch or GPU drivers fail, presenting fabricated confidence numbers as real neural output. Figure~\ref{fig:go_vocab} illustrates the underlying vocabulary imbalance that any honest interface has to surface clearly---Biological Process dominates both the bundled 51,986-entry \texttt{go\_terms.json} dictionary (63.7\% of entries, including 7,168 obsolete terms) and the 2,400-term live ESM-2 head (50.0\% of output neurons).
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.96\textwidth]{Figures/go_vocabulary_breakdown.png}
+\caption{Gene Ontology Vocabulary Distribution Across \texttt{go\_terms.json} (51,986 Entries, Active vs.\ Obsolete) and the Live 2,400-Term ESM-2 Neural Head}
+\label{fig:go_vocab}
+\end{figure}
+\FloatBarrier
+
+% --------------------------------
+% 2.2 Proposed Solution Overview
+% --------------------------------
+
+\section{Proposed Solution Overview}
+
+HelixScope pairs four iterative CAFA-6 modeling revisions with a self-hostable web workspace that exposes both prediction scores and provenance metadata. Offline model development progressed on a shared 4,000-protein grouped holdout so every change could be measured fairly. The V1 baseline combined $k$-mer matching and taxonomy priors to establish a proxy wFmax of $0.3572$. V2 introduced ESM-2 embeddings, $k$-NN transfer, and the 2,400-term PyTorch MLP head (\texttt{cafa6\_v2\_esm\_head.pth}), climbing to $0.4411$ ($+23.51\%$ relative gain over V1). V3 added ESM-C embeddings and dual-seed (42 and 2026) neural fusion over 3,700 terms, reaching $0.4483$ raw ($0.4504$ after export-equivalent propagation). Finally, V4 blended V3 predictions with DIAMOND alignment hits and a 5,000-term GO co-occurrence graph, reaching proxy wFmax~$= 0.4942$ (MF~$0.5635$, BP~$0.3880$, CC~$0.5311$).
+
+At runtime, the web platform turns those artifacts into a three-stage interactive workflow. First, the browser and backend accept pasted FASTA sequences (or uploaded \texttt{.fasta}, \texttt{.fa}, \texttt{.faa}, and \texttt{.txt} files in \texttt{cafa v4}), normalize headers, check amino-acid syntax, and compute SHA-256 sequence hashes. Second, \texttt{CAFAPredictor} executes a tiered inference pass: exact ID or sequence-hash hits pull scores from \texttt{submission\_v4\_preview.tsv} (\texttt{precomputed\_v4}); unseen proteins with 3-mer Jaccard similarity $\ge 0.30$ borrow $\sqrt{\text{sim}}$-scaled preview scores (\texttt{homology\_transfer}); and the trained PyTorch head scores live mean-pooled 1,280-d \texttt{esm2\_t33\_650M\_UR50D} embeddings (\texttt{esm2\_head}). Five generic root GO terms (\texttt{GO:0005575}, \texttt{GO:0008150}, \texttt{GO:0003674}, \texttt{GO:0044237}, and \texttt{GO:0009987}) are dropped before applying ontology-specific thresholds. Third, the API resolves readable GO names and namespaces from \texttt{go\_terms.json} and \texttt{term\_aspect}, persists the job, and returns structured JSON for charting, filtering, and export.
+
+% --------------------------------
+% 2.3 Objectives of the Proposed System
+% --------------------------------
+
+\section{Objectives of the Proposed System}
+
+Five concrete engineering objectives shaped design decisions across both backend editions:
+
+\begin{enumerate}[leftmargin=*]
+    \item \textbf{BO-1 (Multi-Ontology Prediction):} Serve ranked MF, BP, and CC Gene Ontology predictions backed by CAFA-6 V4 artifacts and live ESM-2 650M neural-head inference using validation-derived thresholds.
+    \item \textbf{BO-2 (Explicit Provenance):} Record and display the exact \texttt{inference\_mode} (\texttt{esm2\_head}, \texttt{precomputed\_v4}, \texttt{homology\_transfer}, or \texttt{composition\_fallback}) and local grouped-holdout caveats on every prediction and evaluation view.
+    \item \textbf{BO-3 (Usable Research Interface):} Provide browser-based FASTA checks, top-15 confidence bar charts, aspect breakdowns, keyword search, MF/BP/CC filter chips, job history, and CSV/TSV/JSON exports.
+    \item \textbf{BO-4 (Account Security and RBAC):} Isolate per-user histories behind hashed credentials and authenticated tokens/sessions, support password recovery and updates, and gate user/model governance behind administrator roles.
+    \item \textbf{BO-5 (Offline-Resilient Deployment):} Allow local demonstrations without cloud dependencies via automatic MongoDB-to-JSON fallback in \texttt{cafa6-backend} and zero-setup SQLite storage in \texttt{cafa v4}.
+\end{enumerate}
+
+% --------------------------------
+% 2.4 Scope of the System
+% --------------------------------
+
+\section{Scope of the System}
+
+Because GPU model training and web application engineering demand different environments, the project separates offline training outputs from the online software scope. Included inside the web platform are user registration, login, logout, password rotation, and SMTP-based password reset (\texttt{cafa6-backend}), alongside cookie-session/CSRF auth and profile editing (\texttt{cafa v4}). Sequence workflows cover FASTA pasting (plus batch file uploads up to 25 records / 10,000 residues in \texttt{cafa v4}), hybrid inference with ESM-2 650M and V4 lookup artifacts, GO metadata resolution, interactive charts and filters, saved history, CSV/TSV/JSON exports, V2--V4 evaluation dashboards, and RBAC-protected admin controls including artifact reload and optional full-index building.
+
+Several tasks stay deliberately outside this thesis deliverable. The web server never retrains ESM-2, ESM-C, or DIAMOND models interactively; training ran offline on Kaggle GPUs. It does not run the full V3 multi-PLM fusion head or execute live DIAMOND database searches per HTTP request, nor does it predict 3D protein coordinates (e.g., AlphaFold), perform molecular docking, or replace wet-lab experimental validation. Likewise, external accuracy claims against hosted BLAST or DeepGO servers remain out of scope until evaluated on identical validation protein IDs.
+
+% --------------------------------
+% 2.5 System Architecture and Modules
+% --------------------------------
+
+\section{System Architecture and Modules}
+
+Rather than scattering inference, auth, and UI concerns inside one script, the repository groups functionality into five logical modules spanning the primary React + Flask/ESM-2 app and the reference SQLAlchemy edition.
+
+\subsection{Module 1: Authentication, Authorization, and User Governance}
+Both editions protect researcher data behind salted password hashes and role checks, though they use different session models. In \texttt{cafa6-backend}, registration hashes passwords with \texttt{bcrypt}, login mints a 12-hour JWT carrying the user's role claim, password resets sign 30-minute \texttt{itsdangerous} tokens sent via Flask-Mail, and setting \texttt{ADMIN\_EMAIL} promotes a matching registered account on startup. In \texttt{cafa v4}, passwords use \texttt{scrypt}, authentication relies on \texttt{HttpOnly} Flask-Login cookies paired with constant-time CSRF verification (\texttt{hmac.compare\_digest}), repeated login failures trigger an 8-attempt/10-minute throttle, and every sensitive action lands in \texttt{audit\_logs}.
+
+\subsection{Module 2: FASTA Parsing and Validation Layer}
+Input checks catch malformed protein strings before they reach PyTorch or lookup tables. The React client's \texttt{validateFasta()} verifies the presence of a \texttt{>} header and checks characters against the standard 20 amino acids in real time as a user types or clicks \textit{Load Example}. Server-side validation is strictest in \texttt{cafa v4/app/services/fasta.py}, where \texttt{parse\_fasta()} normalizes line endings, accepts the 26-letter IUPAC protein alphabet (\texttt{ACDEFGHIKLMNPQRSTVWYBXZJUO}) plus an optional trailing stop (\texttt{*}), enforces 10--10,000 residues and at most 25 records per batch, sanitizes IDs to 120 characters, and calculates SHA-256 digests. In \texttt{cafa6-backend}, \texttt{CAFAPredictor.\_parse\_fasta()} extracts UniProt pipe-delimited accessions (converting \texttt{sp|P00519|ABL1\_HUMAN} to \texttt{P00519}) and strips non-alphabetic characters before inference.
+
+\subsection{Module 3: Hybrid Inference and Protein Embedding Engine}
+Inference lives inside \texttt{cafa6-backend/model.py} and \texttt{models/model.py} (plus \texttt{ModelService} in \texttt{cafa v4}). To keep server startup fast, \texttt{ESM2Embedder} defers loading \texttt{facebook/esm2\_t33\_650M\_UR50D} until the first prediction request (unless \texttt{CAFA6\_PRELOAD=1} launches a background warmup thread), guarded by a mutex lock. Mean-pooling drops \texttt{<cls>} and \texttt{<eos>} tokens and averages per-residue hidden states into a 1,280-element float32 vector. That vector feeds \texttt{ESMHeadModel} (\texttt{LayerNorm $\to$ Linear(1280,512) $\to$ GELU $\to$ Dropout(0.25) $\to$ Linear(512,2400) $\to$ Sigmoid}). Output neurons map back to GO identifiers via \texttt{output\_columns} indexing into \texttt{candidate\_terms} from \texttt{cafa6\_v4\_core\_model.joblib}. If PyTorch cannot load, \texttt{CompositionPredictor} supplies heuristic scores labeled \texttt{composition\_fallback}.
+
+\subsection{Module 4: Gene Ontology Resolution, Persistence, and Export Service}
+Raw identifiers like \texttt{GO:0005524} mean little to a reader without names and ontology labels. Both backends resolve codes locally using \texttt{go\_terms.json} (51,986 entries), the V4 bundle's \texttt{term\_aspect} dictionary, and small built-in fallback maps. Completed jobs persist either in MongoDB Atlas (\texttt{users}, \texttt{protein\_sequences}, and \texttt{predictions} collections, transparently mirrored to \texttt{db/*.json} if offline) or across six normalized SQLite/MySQL tables in \texttt{cafa v4}. Export endpoints produce RFC-4180-quoted CSV in the React dashboard, CAFA-format TSV and JSON in \texttt{cafa v4}, and downloadable evaluation evidence files.
+
+\subsection{Module 5: Interactive Web Dashboard and Evaluation UI}
+The React frontend organizes workflows into a consistent clinical-teal workspace built around a deep navy sidebar (\texttt{\#0A1F2E}), mist background (\texttt{\#EFF4F4}), rounded white cards, Source Serif~4 headings, Inter body text, and JetBrains Mono identifiers. Researchers move between Overview, Sequence Submission, Prediction Result (confidence ring, top-15 bar chart, aspect breakdown bars, keyword search, aspect chips, and provenance banner), History, and Evaluation. Administrators additionally see KPI totals, user lists, inline role selectors, and confirmation modals for role edits and deletions.
+
+% --------------------------------
+% 2.6 Assumptions and Dependencies
+% --------------------------------
+
+\section{Assumptions and Dependencies}
+
+Running \texttt{cafa6-backend} as checked into the repository assumes the sibling \texttt{cafa v4/artifacts/} folder stays right beside it, because \texttt{model.py} and \texttt{app.py} read \texttt{cafa6\_v4\_core\_model.joblib}, \texttt{submission\_v4\_preview.tsv}, \texttt{diamond\_full\_query.fasta}, and \texttt{training\_report\_v4.json} directly from those relative paths. Local execution targets Python~3.12 and Node.js~22~LTS (Vite~8 requires Node 20.19+ or 22.12+) with roughly 4~GB of free disk space for the first-time Hugging Face ESM-2 cache ($\approx 2.5$~GB) and virtual environments.
+
+Optional cloud integrations depend on external connectivity: Hugging Face Hub downloads weights once when uncached, MongoDB Atlas requires IP allow-listing in its Network Access console, and SMTP password resets need valid mail credentials. When any of those external services are absent, the application falls back to local JSON storage, cached weights, or logged mail errors without halting startup. Uploaded files are assumed to be UTF-8 plain-text protein FASTA sequences rather than nucleotide reads or binary archives.
+
+% --------------------------------
+% 2.7 Chapter Summary
+% --------------------------------
+
+\section{Chapter Summary}
+
+Chapter~2 framed protein function prediction around sparse multi-label imbalance (illustrated directly with the 51,986-term GO dictionary and 2,400-term neural head), traced how V1 through V4 raised grouped-holdout wFmax from $0.3572$ to $0.4942$, set five measurable objectives (\texttt{BO-1}--\texttt{BO-5}), defined project boundaries, and explained the five software modules and operational dependencies. Chapter~\ref{ch:requirements} converts these objectives into formal user classes, use case diagrams, functional requirements, and non-functional targets.

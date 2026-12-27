@@ -1,0 +1,45 @@
+% ======================================
+% Appendix C: Source Code Repository
+% ======================================
+
+This appendix lists the project repository information and embeds verbatim excerpts of core modules directly from the workspace source tree.
+
+\begin{center}
+\textbf{\url{\repoURL}}
+\end{center}
+
+\vspace{0.4cm}
+
+\textbf{Project Information:}
+\begin{itemize}[noitemsep]
+    \item \textbf{Student 1:} \studentOneName{} (\studentOneReg)
+    \item \textbf{Student 2:} \studentTwoName{} (\studentTwoReg)
+    \item \textbf{Supervisor:} \supervisorName
+    \item \textbf{Branch:} \texttt{main}
+    \item \textbf{Languages:} Python 3.12, JavaScript (React 19 / JSX), HTML/CSS
+    \item \textbf{Core Modules:} \texttt{cafa6-backend/}, \texttt{cafa6-frontend/}, \texttt{cafa v4/}
+\end{itemize}
+
+\clearpage
+
+\section{File 1: Torch-Optional ESM Head (\texttt{models/model.py})}
+
+\textbf{Purpose:} Defines \texttt{ESMHeadModel} (\texttt{LayerNorm -> Linear -> GELU -> Dropout -> Linear}) matching the training notebook architecture, generic root GO exclusions, and the clearly labeled \texttt{numpy\_fallback\_predict()} heuristic.
+
+\lstinputlisting[language=Python, firstline=1, lastline=60, caption={ESM2 Head Architecture and Root Exclusions (\texttt{cafa6-backend/models/model.py})}]{../../cafa6-backend/models/model.py}
+
+\clearpage
+
+\section{File 2: Strict FASTA Validation (\texttt{services/fasta.py})}
+
+\textbf{Purpose:} Implements multi-record UTF-8 FASTA parsing, IUPAC protein alphabet verification, length/batch bounds, header sanitization, and SHA-256 sequence hashing.
+
+\lstinputlisting[language=Python, caption={Strict FASTA Parser (\texttt{cafa v4/app/services/fasta.py})}]{../../cafa v4/app/services/fasta.py}
+
+\clearpage
+
+\section{File 3: Neural Head Verification (\texttt{check\_model.py})}
+
+\textbf{Purpose:} Standalone self-check confirming head loading, ontology mapping (\texttt{P=1200, F=700, C=500}), ESM-2 encoder availability, and $F_1$ agreement against bundled V4 preview proteins.
+
+\lstinputlisting[language=Python, caption={Model Self-Check Script (\texttt{cafa6-backend/check\_model.py})}]{../../cafa6-backend/check_model.py}

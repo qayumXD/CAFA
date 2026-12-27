@@ -1,0 +1,12 @@
+# LaTeX build intermediates (keep main.pdf tracked)
+*.aux
+*.bbl
+*.blg
+*.fdb_latexmk
+*.fls
+*.lof
+*.log
+*.lot
+*.out
+*.synctex.gz
+*.toc

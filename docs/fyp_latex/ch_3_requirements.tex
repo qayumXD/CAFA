@@ -1,0 +1,487 @@
+% ==============================
+% Chapter 3 -- Requirement Analysis
+% ==============================
+
+\chapter{Requirement Analysis}
+\label{ch:requirements}
+
+\section{Introduction}
+
+This chapter captures the Software Requirements Specification (SRS) for HelixScope. It explains how requirements were gathered, profiles the four user classes, presents combined and actor-specific UML use case diagrams alongside step-by-step descriptions, and catalogs modular functional and non-functional requirements aligned with the implemented codebase.
+
+\section{Requirement Elicitation Techniques}
+
+Requirements emerged from four practical sources rather than a single upfront specification sheet. Reviewing CAFA benchmark papers~\cite{radivojac2013cafa,zhou2019cafa3}, Gene Ontology DAG conventions~\cite{go2023}, and existing servers (BLAST+, DIAMOND, InterProScan, DeepGOPlus) pinned down core domain expectations: FASTA inputs, MF/BP/CC ontology splits, weighted $F_{\max}$ evaluation, and TSV/CSV/JSON exports. Institutional FYP SRS/SDD guidelines then shaped the surrounding multi-user features, including registration, RBAC, IUPAC validation, paginated history, audit trails, and model versioning.
+
+Iterative prototyping drove the remaining requirements. The initial \texttt{cafa v4} release established secure session auth, SQLite/MySQL persistence, and exact V4 artifact lookup, but could not score genuinely novel proteins with a neural network. Building the React and ESM-2 edition introduced requirements for live Transformer inference, per-ontology validation thresholds, explicit \texttt{inference\_mode} disclosure, and MongoDB-to-JSON offline resilience. Finally, auditing every route and UI screen verified that each requirement in this chapter matches actual code behavior rather than aspirational features.
+
+\section{User Classes and Characteristics}
+
+Four stakeholder groups interact with HelixScope, summarized in Table~\ref{tab:user_classes}.
+
+\begin{table}[H]
+\centering
+\caption{User Classes and Characteristics}
+\label{tab:user_classes}
+\tblsetup
+\begin{tabularx}{\textwidth}{|L{3.3cm}|L{2.6cm}|Y|}
+\hline
+\hdrrow \textbf{User Class} & \textbf{Access Role} & \textbf{Key Responsibilities and Technical Profile} \\
+\hline
+Researcher / Biologist & \texttt{researcher} & Domain specialist submitting FASTA sequences, filtering GO predictions by MF/BP/CC and confidence, tracking history, and exporting CSV/TSV/JSON results. Minimal coding background required. \\
+\hline
+Student / Educator & \texttt{researcher} & Undergraduate or graduate user loading example proteins (e.g., ABL1 kinase, \texttt{A0A0C5B5G6}), inspecting inference provenance, and reviewing V2--V4 evaluation trade-offs for coursework. \\
+\hline
+System Administrator & \texttt{admin} & Technical operator monitoring system health, managing user roles and account status, auditing actions, inspecting V2--V4 artifacts, reloading models, and building the full SQLite V4 lookup index. \\
+\hline
+API / Evaluation Consumer & \texttt{researcher} / \texttt{admin} & Scripts or reviewers calling authenticated REST endpoints (e.g., \texttt{/api/evaluation/stats}, \texttt{/api/predictions/\{id\}/export}) and verifying model self-checks via \texttt{check\_model.py}. \\
+\hline
+\end{tabularx}
+\end{table}
+
+\section{System Overview}
+
+From an unauthenticated visitor's perspective, HelixScope exposes only login, registration, and password-recovery views (plus the public \texttt{/api/health} probe in \texttt{cafa v4}). Once signed in, researchers submit protein sequences, inspect ranked GO terms enriched with human-readable names and aspect labels, revisit earlier runs, and open the model evaluation page. Administrators unlock an additional section for viewing system counts, editing user roles, removing or deactivating accounts, inspecting V2--V4 artifacts, reloading metadata, and initiating optional full-index builds.
+
+\section{Use Case Model}
+
+\subsection{Combined Use Case Diagram}
+
+Figure~\ref{fig:uc_combined} maps the full system boundary across Researcher, Student/Educator, and System Administrator actors.
+
+\begin{figure}[!htb]
+\centering
+\begin{tikzpicture}[
+    scale=0.84, transform shape,
+    uc/.style={ellipse, draw=helixTeal, thick, fill=helixTealSoft!55, align=center, font=\scriptsize, minimum width=3.1cm, minimum height=0.72cm, inner sep=1pt},
+    sysbox/.style={draw=helixNavy, thick, rounded corners=8pt, fill=white},
+    rel/.style={-{Stealth[length=2mm]}, draw=helixSlate, semithick}
+]
+% System boundary
+\draw[sysbox] (-4.7, -5.9) rectangle (4.7, 5.4);
+\node[font=\bfseries\small, text=helixNavy] at (0, 4.95) {HelixScope System Boundary};
+
+% Use cases (two columns inside boundary)
+\node[uc] (uc1) at (-2.15, 3.8) {Register / Login\\\& Password Reset};
+\node[uc] (uc2) at (-2.15, 2.55) {Submit FASTA\\Sequence / File};
+\node[uc] (uc3) at (-2.15, 1.3) {Validate IUPAC\\\& Parse Header};
+\node[uc] (uc4) at (-2.15, 0.05) {Predict GO Terms\\(Hybrid Engine)};
+\node[uc] (uc5) at (-2.15, -1.2) {Filter \& Search\\MF / BP / CC};
+\node[uc] (uc6) at (-2.15, -2.45) {Manage Prediction\\History};
+\node[uc] (uc7) at (-2.15, -3.7) {Export Results\\(CSV / TSV / JSON)};
+\node[uc] (uc8) at (-2.15, -4.95) {View V2--V4\\Evaluation Metrics};
+
+\node[uc] (uc9)  at (2.25, 3.3) {Update Profile /\\Rotate Password};
+\node[uc] (uc10) at (2.25, 1.85) {View Inference\\Provenance};
+\node[uc] (uc11) at (2.25, 0.4) {Manage Users\\\& Roles (RBAC)};
+\node[uc] (uc12) at (2.25, -1.05) {Inspect / Reload\\Model Artifacts};
+\node[uc] (uc13) at (2.25, -2.5) {Build Full V4\\Lookup Index};
+\node[uc] (uc14) at (2.25, -3.95) {Review Audit Logs\\\& System Health};
+
+% Left actor: Researcher / Biologist
+\draw[helixNavy, thick] (-6.9, 1.7) circle (0.28);
+\draw[helixNavy, thick] (-6.9, 1.42) -- (-6.9, 0.65);
+\draw[helixNavy, thick] (-7.3, 1.15) -- (-6.5, 1.15);
+\draw[helixNavy, thick] (-6.9, 0.65) -- (-7.25, 0.15);
+\draw[helixNavy, thick] (-6.9, 0.65) -- (-6.55, 0.15);
+\node[font=\scriptsize\bfseries, align=center, text=helixNavy] at (-6.9, -0.35) {Researcher /\\Biologist};
+
+% Left-lower actor: Student / Educator
+\draw[helixNavy, thick] (-6.9, -2.4) circle (0.28);
+\draw[helixNavy, thick] (-6.9, -2.68) -- (-6.9, -3.45);
+\draw[helixNavy, thick] (-7.3, -2.95) -- (-6.5, -2.95);
+\draw[helixNavy, thick] (-6.9, -3.45) -- (-7.25, -3.95);
+\draw[helixNavy, thick] (-6.9, -3.45) -- (-6.55, -3.95);
+\node[font=\scriptsize\bfseries, align=center, text=helixNavy] at (-6.9, -4.45) {Student /\\Educator};
+
+% Right actor: Administrator
+\draw[helixNavy, thick] (6.9, 0.2) circle (0.28);
+\draw[helixNavy, thick] (6.9, -0.08) -- (6.9, -0.85);
+\draw[helixNavy, thick] (6.5, -0.35) -- (7.3, -0.35);
+\draw[helixNavy, thick] (6.9, -0.85) -- (6.55, -1.35);
+\draw[helixNavy, thick] (6.9, -0.85) -- (7.25, -1.35);
+\node[font=\scriptsize\bfseries, align=center, text=helixNavy] at (6.9, -1.85) {System\\Administrator};
+
+% Researcher links
+\foreach \t in {uc1,uc2,uc4,uc5,uc6,uc7,uc8} {
+    \draw[helixSlate, semithick] (-6.45, 1.0) -- (\t.west);
+}
+\draw[helixSlate, semithick] (-6.45, 1.15) -- (-5.0, 4.45) -- (uc9.west);
+\draw[helixSlate, semithick] (-6.45, 0.85) -- (-0.25, 1.85) -- (uc10.west);
+
+% Student links
+\foreach \t in {uc5,uc8} {
+    \draw[helixSlate, semithick, dashed] (-6.45, -3.05) -- (\t.west);
+}
+\draw[helixSlate, semithick, dashed] (-6.45, -2.9) -- (-5.1, -0.4) -- (uc2.west);
+\draw[helixSlate, semithick, dashed] (-6.45, -3.2) -- (-5.1, -4.6) -- (uc1.west);
+
+% Admin links
+\foreach \t in {uc9,uc11,uc12,uc13,uc14} {
+    \draw[helixTeal, semithick] (6.45, -0.5) -- (\t.east);
+}
+
+% Include relationship cleanly to the right between columns
+\draw[rel, dashed] (uc2.east) -- node[right, font=\tiny, fill=white, inner sep=1pt]{$\ll$include$\gg$} (uc3.east);
+\draw[rel, dashed] (uc2.east) to[bend left=22] (uc4.east);
+\end{tikzpicture}
+\caption{Combined Use Case Diagram for HelixScope}
+\label{fig:uc_combined}
+\end{figure}
+\FloatBarrier
+
+\subsection{Actor-Specific Use Case Diagrams}
+
+\subsubsection{Researcher / Biologist}
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+    uc/.style={ellipse, draw=helixTeal, thick, fill=helixTealSoft!50, align=center, font=\scriptsize, minimum width=3.2cm, minimum height=0.68cm},
+    sys/.style={draw=helixNavy, thick, rounded corners=6pt}
+]
+\draw[sys] (-1.8,-2.5) rectangle (4.5,2.4);
+\node[font=\bfseries\scriptsize, text=helixNavy] at (1.35,2.05) {Researcher Workflows};
+\node[uc] (a1) at (1.35, 1.35) {Submit FASTA Sequence};
+\node[uc] (a2) at (1.35, 0.45) {Inspect Ranked GO Terms};
+\node[uc] (a3) at (1.35, -0.45) {Filter by Aspect \& Search};
+\node[uc] (a4) at (1.35, -1.35) {Review History \& Export};
+\draw[helixNavy, thick] (-3.5, 0.5) circle (0.24);
+\draw[helixNavy, thick] (-3.5, 0.26) -- (-3.5, -0.4);
+\draw[helixNavy, thick] (-3.85, 0.0) -- (-3.15, 0.0);
+\draw[helixNavy, thick] (-3.5, -0.4) -- (-3.8, -0.85);
+\draw[helixNavy, thick] (-3.5, -0.4) -- (-3.2, -0.85);
+\node[font=\scriptsize\bfseries] at (-3.5, -1.25) {Researcher};
+\foreach \t in {a1,a2,a3,a4} \draw[helixSlate, semithick] (-3.1, -0.1) -- (\t.west);
+\end{tikzpicture}
+\caption{Use Case Diagram --- Researcher / Biologist}
+\label{fig:uc_researcher}
+\end{figure}
+
+\subsubsection{Student / Educator}
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+    uc/.style={ellipse, draw=helixBlue, thick, fill=helixBg, align=center, font=\scriptsize, minimum width=3.3cm, minimum height=0.68cm},
+    sys/.style={draw=helixNavy, thick, rounded corners=6pt}
+]
+\draw[sys] (-1.8,-2.1) rectangle (4.5,2.0);
+\node[font=\bfseries\scriptsize, text=helixNavy] at (1.35,1.65) {Educational Workflows};
+\node[uc] (b1) at (1.35, 0.95) {Load Example Protein (ABL1)};
+\node[uc] (b2) at (1.35, 0.05) {Inspect Inference Mode Banner};
+\node[uc] (b3) at (1.35, -0.85) {Compare V2--V4 wFmax Charts};
+\draw[helixNavy, thick] (-3.5, 0.4) circle (0.24);
+\draw[helixNavy, thick] (-3.5, 0.16) -- (-3.5, -0.5);
+\draw[helixNavy, thick] (-3.85, -0.1) -- (-3.15, -0.1);
+\draw[helixNavy, thick] (-3.5, -0.5) -- (-3.8, -0.95);
+\draw[helixNavy, thick] (-3.5, -0.5) -- (-3.2, -0.95);
+\node[font=\scriptsize\bfseries, align=center] at (-3.5, -1.35) {Student /\\Educator};
+\foreach \t in {b1,b2,b3} \draw[helixSlate, semithick] (-3.1, -0.15) -- (\t.west);
+\end{tikzpicture}
+\caption{Use Case Diagram --- Student / Educator}
+\label{fig:uc_student}
+\end{figure}
+
+\subsubsection{System Administrator}
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+    uc/.style={ellipse, draw=helixAmber, thick, fill=helixAmberSoft!70, align=center, font=\scriptsize, minimum width=3.4cm, minimum height=0.68cm},
+    sys/.style={draw=helixNavy, thick, rounded corners=6pt}
+]
+\draw[sys] (-1.8,-2.5) rectangle (4.6,2.4);
+\node[font=\bfseries\scriptsize, text=helixNavy] at (1.4,2.05) {Administration Workflows};
+\node[uc] (c1) at (1.4, 1.35) {Promote / Demote / Remove Users};
+\node[uc] (c2) at (1.4, 0.45) {Monitor Users, Jobs \& Health};
+\node[uc] (c3) at (1.4, -0.45) {Reload V4 Artifacts \& Catalog};
+\node[uc] (c4) at (1.4, -1.35) {Build Full Index \& Read Audit};
+\draw[helixNavy, thick] (-3.5, 0.5) circle (0.24);
+\draw[helixNavy, thick] (-3.5, 0.26) -- (-3.5, -0.4);
+\draw[helixNavy, thick] (-3.85, 0.0) -- (-3.15, 0.0);
+\draw[helixNavy, thick] (-3.5, -0.4) -- (-3.8, -0.85);
+\draw[helixNavy, thick] (-3.5, -0.4) -- (-3.2, -0.85);
+\node[font=\scriptsize\bfseries] at (-3.5, -1.25) {Administrator};
+\foreach \t in {c1,c2,c3,c4} \draw[helixSlate, semithick] (-3.1, -0.1) -- (\t.west);
+\end{tikzpicture}
+\caption{Use Case Diagram --- System Administrator}
+\label{fig:uc_admin}
+\end{figure}
+
+\subsubsection{API / Evaluation Consumer}
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+    uc/.style={ellipse, draw=helixSlate, thick, fill=helixBg, align=center, font=\scriptsize, minimum width=3.4cm, minimum height=0.68cm},
+    sys/.style={draw=helixNavy, thick, rounded corners=6pt}
+]
+\draw[sys] (-1.8,-2.1) rectangle (4.6,2.0);
+\node[font=\bfseries\scriptsize, text=helixNavy] at (1.4,1.65) {Programmatic Workflows};
+\node[uc] (d1) at (1.4, 0.95) {Probe \texttt{/api/health} Readiness};
+\node[uc] (d2) at (1.4, 0.05) {Download Evaluation JSON / CSV};
+\node[uc] (d3) at (1.4, -0.85) {Run \texttt{check\_model.py} Audit};
+\draw[helixNavy, thick] (-3.5, 0.4) circle (0.24);
+\draw[helixNavy, thick] (-3.5, 0.16) -- (-3.5, -0.5);
+\draw[helixNavy, thick] (-3.85, -0.1) -- (-3.15, -0.1);
+\draw[helixNavy, thick] (-3.5, -0.5) -- (-3.8, -0.95);
+\draw[helixNavy, thick] (-3.5, -0.5) -- (-3.2, -0.95);
+\node[font=\scriptsize\bfseries, align=center] at (-3.5, -1.35) {API /\\Evaluator};
+\foreach \t in {d1,d2,d3} \draw[helixSlate, semithick] (-3.1, -0.15) -- (\t.west);
+\end{tikzpicture}
+\caption{Use Case Diagram --- API / Evaluation Consumer}
+\label{fig:uc_api}
+\end{figure}
+
+\subsection{Use Case Descriptions}
+
+The key interactions modeled above execute as follows. In \textbf{UC-1.1 (Register and Authenticate User)}, a Researcher, Student, or Administrator submits registration details or login credentials when the backend is reachable. Registration always forces the \texttt{researcher} role on the server, hashes the password with \texttt{bcrypt} (\texttt{cafa6-backend}) or \texttt{scrypt} (\texttt{cafa v4}), and rejects duplicate addresses with HTTP~400 or 409. Successful login issues either a 12-hour JWT Bearer token or an \texttt{HttpOnly} session cookie paired with a CSRF token; bad credentials return HTTP~401, and repeated attempts hit the 8-per-10-minute throttle in \texttt{cafa v4} (HTTP~429).
+
+In \textbf{UC-1.2 (Reset Forgotten Password)}, available in \texttt{cafa6-backend}, a registered user requests a recovery link by email. Regardless of whether the address exists, the endpoint replies with the same HTTP~200 message to avoid leaking account membership. When found, the server stores a 30-minute signed \texttt{itsdangerous} token, emails the link over SMTP, verifies it through \texttt{GET /api/auth/verify-reset-token}, and finally replaces the password hash while clearing the token to block replay. Expired or altered tokens show the ``Invalid Reset Link'' view.
+
+In \textbf{UC-2.1 (Submit FASTA Sequence and Run Prediction)}, an authenticated user pastes a sequence or loads a bundled example (and may upload a UTF-8 file in \texttt{cafa v4}). After client validation checks for a header and valid residues, the backend invokes \texttt{predict\_with\_info()} (or \texttt{ModelService.predict()}), strips the five root GO IDs, resolves readable names and namespaces, applies ontology thresholds, stores the sequence and prediction records, and opens the dashboard. If PyTorch or ESM-2 fails to load, the output falls back to \texttt{composition\_fallback} with a prominent warning message.
+
+In \textbf{UC-2.2 (Filter, Search, and Export Prediction Results)}, the user examines a completed job via the average-confidence ring, top-15 bar chart, and MF/BP/CC summary cards, then narrows the table using keyword/GO-ID search or aspect filter chips before downloading CSV (React SPA) or CAFA-format TSV/JSON (\texttt{cafa v4}). \textbf{UC-2.3 (Browse and Search Prediction History)} returns jobs owned by the current user sorted newest-first, with server-side pagination, aspect/score filters, and deletion added in \texttt{cafa v4}.
+
+In \textbf{UC-3.1 (View Model Evaluation Evidence)}, any signed-in user opens the Evaluation view to inspect grouped-holdout wFmax, precision, recall, thresholds, and V2--V4 version comparisons read directly from \texttt{training\_report\_v4.json}, plus downloadable JSON/CSV bundles in \texttt{cafa v4}. Finally, \textbf{UC-3.2 (Administer Users, Models, and Full Lookup Index)} restricts account governance, role changes, non-self deletion/deactivation, model catalog review, artifact reload, audit-log reading, and atomic SQLite index builds strictly to \texttt{admin} accounts (returning HTTP~403 in \texttt{cafa v4} or 401 in \texttt{cafa6-backend} to non-admins).
+
+\section{Functional Requirements}
+
+Tables~\ref{tab:fr1}--\ref{tab:fr6} specify the functional requirements across all six modules.
+
+\subsection{Module 1: Authentication and Role-Based Access Control}
+\begin{table}[H]
+\centering
+\caption{Functional Requirements --- Authentication and RBAC Module}
+\label{tab:fr1}
+\tblsetup
+\begin{tabularx}{\textwidth}{|L{2.0cm}|Y|}
+\hline
+\hdrrow \textbf{Req. ID} & \textbf{Description} \\
+\hline
+FR-1.1 & The system shall register new accounts with server-enforced \texttt{researcher} role and salted password hashing (\texttt{bcrypt} or \texttt{scrypt}). \\
+\hline
+FR-1.2 & The system shall authenticate users via email/password and issue a JWT (12-hour default expiry) or \texttt{HttpOnly} session cookie with CSRF token. \\
+\hline
+FR-1.3 & The system shall enforce role-based access control separating \texttt{researcher} and \texttt{admin} routes. \\
+\hline
+FR-1.4 & The system shall support password reset via signed 30-minute expiring tokens and authenticated password updates (\texttt{cafa6-backend}). \\
+\hline
+FR-1.5 & The system shall support profile name updates and password changes with current-password verification (\texttt{cafa v4}). \\
+\hline
+FR-1.6 & The system shall enforce login throttling (8 failures per 10 minutes) in \texttt{cafa v4}. \\
+\hline
+\end{tabularx}
+\end{table}
+
+\subsection{Module 2: FASTA Input and Validation}
+\begin{table}[H]
+\centering
+\caption{Functional Requirements --- FASTA Input and Validation Module}
+\label{tab:fr2}
+\tblsetup
+\begin{tabularx}{\textwidth}{|L{2.0cm}|Y|}
+\hline
+\hdrrow \textbf{Req. ID} & \textbf{Description} \\
+\hline
+FR-2.1 & The client UI shall require a FASTA header line (\texttt{>}) and report invalid amino-acid characters before submission. \\
+\hline
+FR-2.2 & The \texttt{cafa v4} backend shall accept pasted FASTA text or UTF-8 uploaded files (\texttt{.fasta}, \texttt{.fa}, \texttt{.faa}, \texttt{.txt}) up to 10~MB. \\
+\hline
+FR-2.3 & The \texttt{cafa v4} parser shall accept valid IUPAC amino-acid codes (\texttt{ACDEFGHIKLMNPQRSTVWYBXZJUO}) and optional trailing stop (\texttt{*}). \\
+\hline
+FR-2.4 & The \texttt{cafa v4} parser shall support batches of 1--25 records with 10--10,000 residues each and compute SHA-256 sequence hashes. \\
+\hline
+FR-2.5 & The UI shall provide one-click example protein loaders (\texttt{P00519} ABL1 in React SPA; \texttt{A0A0C5B5G6} in \texttt{cafa v4}). \\
+\hline
+\end{tabularx}
+\end{table}
+
+\subsection{Module 3: Protein Function Prediction and Inference}
+\begin{table}[H]
+\centering
+\caption{Functional Requirements --- Inference Engine Module}
+\label{tab:fr3}
+\tblsetup
+\begin{tabularx}{\textwidth}{|L{2.0cm}|Y|}
+\hline
+\hdrrow \textbf{Req. ID} & \textbf{Description} \\
+\hline
+FR-3.1 & The system shall check exact protein ID (including UniProt pipe-delimited parsing) and SHA-256 sequence hash matches against bundled V4 predictions (and SQLite full index if built). \\
+\hline
+FR-3.2 & For novel sequences, \texttt{cafa6-backend} shall compute 3-mer Jaccard similarity against preview proteins and transfer scaled scores only when similarity $\ge 0.30$. \\
+\hline
+FR-3.3 & The \texttt{cafa6-backend} predictor shall lazily load \texttt{facebook/esm2\_t33\_650M\_UR50D} and score mean-pooled 1,280-d embeddings through the trained 2,400-term PyTorch head. \\
+\hline
+FR-3.4 & The system shall apply validation-derived per-ontology thresholds (MF $0.30$, BP $0.23$, CC $0.31$) by default in \texttt{cafa6-backend} or a user slider ($0.05$--$1.00$) in \texttt{cafa v4}. \\
+\hline
+FR-3.5 & The system shall label every prediction with its exact \texttt{inference\_mode} and fall back explicitly to \texttt{composition\_fallback} only when PyTorch/ESM-2 cannot run. \\
+\hline
+FR-3.6 & The system shall support optional startup model preloading via \texttt{CAFA6\_PRELOAD=1}. \\
+\hline
+\end{tabularx}
+\end{table}
+
+\subsection{Module 4: GO Resolution and Result Visualization}
+\begin{table}[H]
+\centering
+\caption{Functional Requirements --- GO Resolution and Visualization Module}
+\label{tab:fr4}
+\tblsetup
+\begin{tabularx}{\textwidth}{|L{2.0cm}|Y|}
+\hline
+\hdrrow \textbf{Req. ID} & \textbf{Description} \\
+\hline
+FR-4.1 & The system shall exclude five generic root GO terms (\texttt{GO:0005575}, \texttt{GO:0008150}, \texttt{GO:0003674}, \texttt{GO:0044237}, \texttt{GO:0009987}) in \texttt{cafa6-backend}. \\
+\hline
+FR-4.2 & The system shall resolve GO IDs to official names and namespaces using \texttt{go\_terms.json} (51,986 entries) and V4 \texttt{term\_aspect} mappings. \\
+\hline
+FR-4.3 & The Results Dashboard shall display a confidence ring, top-15 confidence bar chart, aspect breakdown bars (count, share, avg, top confidence), and provenance banner. \\
+\hline
+FR-4.4 & The Results Dashboard shall support live client-side search by GO ID/term name and aspect filter chips (\texttt{ALL}, \texttt{MF}, \texttt{BP}, \texttt{CC}). \\
+\hline
+FR-4.5 & The Results Dashboard shall flag legacy pre-fix database records rather than presenting them as trained-model output. \\
+\hline
+\end{tabularx}
+\end{table}
+
+\subsection{Module 5: History and Data Export}
+\begin{table}[H]
+\centering
+\caption{Functional Requirements --- History and Export Module}
+\label{tab:fr5}
+\tblsetup
+\begin{tabularx}{\textwidth}{|L{2.0cm}|Y|}
+\hline
+\hdrrow \textbf{Req. ID} & \textbf{Description} \\
+\hline
+FR-5.1 & The system shall persist submitted sequences and prediction records per user, ordered newest-first in history views. \\
+\hline
+FR-5.2 & The system shall enforce owner-or-admin read access on prediction detail endpoints. \\
+\hline
+FR-5.3 & The React SPA shall export all predicted GO terms for a job as a RFC-4180-quoted CSV file. \\
+\hline
+FR-5.4 & The \texttt{cafa v4} edition shall support server-side paginated history filtering (search, aspect, minimum score), prediction deletion, and CAFA-style TSV/JSON export. \\
+\hline
+\end{tabularx}
+\end{table}
+
+\subsection{Module 6: Evaluation and Administration}
+\begin{table}[H]
+\centering
+\caption{Functional Requirements --- Evaluation and Administration Module}
+\label{tab:fr6}
+\tblsetup
+\begin{tabularx}{\textwidth}{|L{2.0cm}|Y|}
+\hline
+\hdrrow \textbf{Req. ID} & \textbf{Description} \\
+\hline
+FR-6.1 & The Evaluation module shall load \texttt{training\_report\_v4.json} and present mean wFmax, per-aspect Fmax/precision/recall/threshold, version comparisons, and scientific caveats. \\
+\hline
+FR-6.2 & Administrators shall view aggregate user counts, submission totals, system status, and active model version. \\
+\hline
+FR-6.3 & Administrators shall list registered users (excluding password hashes), update roles, deactivate/activate accounts (\texttt{cafa v4}), and delete non-self accounts (\texttt{cafa6-backend}). \\
+\hline
+FR-6.4 & Administrators in \texttt{cafa v4} shall inspect V2--V4 artifact availability, reload artifacts without restart, view audit logs, and trigger full SQLite V4 index generation. \\
+\hline
+\end{tabularx}
+\end{table}
+
+\section{Non-Functional Requirements}
+
+\subsection{Performance Requirements}
+\begin{table}[H]
+\centering
+\caption{Non-Functional Requirements --- Performance}
+\tblsetup
+\begin{tabularx}{\textwidth}{|L{2.0cm}|Y|}
+\hline
+\hdrrow \textbf{Req. ID} & \textbf{Description} \\
+\hline
+NFR-1.1 & Exact V4 preview lookup and FASTA validation shall complete in $<50$~ms on local hardware. \\
+\hline
+NFR-1.2 & ESM-2 encoder loading shall execute lazily once per process (or on a background thread via \texttt{CAFA6\_PRELOAD=1}) with Flask reloader disabled to avoid loading 2.5~GB twice. \\
+\hline
+NFR-1.3 & Full 224,309-protein submission indexing (\texttt{cafa v4}) shall stream gzipped rows in 25,000-row batched SQLite WAL transactions to bound RAM usage. \\
+\hline
+NFR-1.4 & Prediction responses shall cap returned GO terms at 500 (\texttt{cafa6-backend}) or 100 (\texttt{cafa v4}) to keep browser rendering responsive. \\
+\hline
+\end{tabularx}
+\end{table}
+
+\subsection{Security Requirements}
+\begin{table}[H]
+\centering
+\caption{Non-Functional Requirements --- Security}
+\tblsetup
+\begin{tabularx}{\textwidth}{|L{2.0cm}|Y|}
+\hline
+\hdrrow \textbf{Req. ID} & \textbf{Description} \\
+\hline
+NFR-2.1 & Passwords shall never be stored or returned in plaintext or API responses; only \texttt{bcrypt} or \texttt{scrypt} hashes are stored. \\
+\hline
+NFR-2.2 & Password reset flows shall return generic messages regardless of email existence to prevent account enumeration. \\
+\hline
+NFR-2.3 & State-changing API requests in \texttt{cafa v4} shall validate per-session CSRF tokens using constant-time \texttt{hmac.compare\_digest}. \\
+\hline
+NFR-2.4 & Responses in \texttt{cafa v4} shall include \texttt{X-Content-Type-Options: nosniff}, \texttt{X-Frame-Options: DENY}, \texttt{Referrer-Policy}, and a restrictive Content Security Policy. \\
+\hline
+NFR-2.5 & CORS in \texttt{cafa6-backend} shall restrict access to configured local development ports and explicit \texttt{FRONTEND\_URL} / \texttt{CORS\_ORIGINS} entries. \\
+\hline
+\end{tabularx}
+\end{table}
+
+\subsection{Reliability and Data Integrity Requirements}
+\begin{table}[H]
+\centering
+\caption{Non-Functional Requirements --- Reliability and Integrity}
+\tblsetup
+\begin{tabularx}{\textwidth}{|L{2.0cm}|Y|}
+\hline
+\hdrrow \textbf{Req. ID} & \textbf{Description} \\
+\hline
+NFR-3.1 & When MongoDB Atlas is unreachable, \texttt{cafa6-backend} shall fall back automatically to local \texttt{db/*.json} collections without crashing the server. \\
+\hline
+NFR-3.2 & Full V4 index builds shall write to a temporary \texttt{.building.sqlite3} file and swap atomically via \texttt{os.replace()} so partial builds never corrupt active lookups. \\
+\hline
+NFR-3.3 & Relational predictions in \texttt{cafa v4} shall enforce uniqueness on \texttt{(prediction\_id, go\_code)} and cascading deletes across foreign keys. \\
+\hline
+\end{tabularx}
+\end{table}
+
+\subsection{Usability Requirements}
+\begin{table}[H]
+\centering
+\caption{Non-Functional Requirements --- Usability}
+\tblsetup
+\begin{tabularx}{\textwidth}{|L{2.0cm}|Y|}
+\hline
+\hdrrow \textbf{Req. ID} & \textbf{Description} \\
+\hline
+NFR-4.1 & The web UI shall adapt cleanly across desktop (sidebar layout) and mobile viewports (collapsible top navigation strip). \\
+\hline
+NFR-4.2 & Every prediction dashboard shall distinguish genuine neural predictions from heuristic fallbacks and legacy pre-fix jobs using plain-language status banners. \\
+\hline
+NFR-4.3 & Validation errors shall identify exact invalid characters or missing headers rather than failing silently. \\
+\hline
+\end{tabularx}
+\end{table}
+
+\subsection{Portability and Maintainability Requirements}
+\begin{table}[H]
+\centering
+\caption{Non-Functional Requirements --- Portability and Maintainability}
+\tblsetup
+\begin{tabularx}{\textwidth}{|L{2.0cm}|Y|}
+\hline
+\hdrrow \textbf{Req. ID} & \textbf{Description} \\
+\hline
+NFR-5.1 & Both backends shall run on Linux and Windows using Python 3.12 virtual environments and environment-variable configuration (\texttt{.env.example}). \\
+\hline
+NFR-5.2 & The \texttt{cafa v4} ORM schema shall remain compatible with both SQLite (demo) and MySQL 8 (deployment) via \texttt{DATABASE\_URL}. \\
+\hline
+NFR-5.3 & Code quality checks (ESLint 10 for React; \texttt{pytest} for \texttt{cafa v4}; \texttt{check\_model.py} for ESM-2 mapping) shall support ongoing maintenance. \\
+\hline
+\end{tabularx}
+\end{table}
+
+\section{Chapter Summary}
+
+Chapter~3 laid out the requirements governing HelixScope: how they were elicited, who uses the system, five UML use case diagrams with corresponding execution flows, 30 functional requirements across six modules, and 18 non-functional targets covering speed, security, resilience, usability, and portability. Chapter~\ref{ch:sdd} turns these requirements into architectural views, behavioral and structural diagrams, DFDs, and the database dictionary.

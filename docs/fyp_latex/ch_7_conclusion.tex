@@ -1,0 +1,34 @@
+% ============================================
+% Chapter 7 -- Conclusion and Future Work
+% ============================================
+
+\chapter{Conclusion and Future Work}
+\label{ch:conclusion}
+
+\section{Conclusion}
+
+HelixScope began with a practical frustration common in student bioinformatics projects: strong machine learning pipelines rarely escape Jupyter notebooks. Rather than submitting only a Kaggle score table and a static CSV, this project wrapped four generations of CAFA-6 modeling work inside a multi-user web platform that validates protein input, explains how each score was generated, and surfaces evaluation limits openly.
+
+On the modeling side, iterative experimentation on 82,404 training proteins and 40,122 candidate GO terms demonstrated steady, measurable gains on the shared 4,000-protein grouped holdout. Moving from a $k$-mer and taxonomy baseline (V1, wFmax~$= 0.3572$) to an ESM-2 gated ensemble (V2, $0.4411$), a dual-seed multi-PLM fusion model incorporating ESM-C (V3, $0.4483$ raw / $0.4504$ export-equivalent), and finally a DIAMOND + GO co-occurrence graph blend (V4, wFmax~$= 0.4942$: MF $0.5635$, BP $0.3880$, CC $0.5311$) produced a $+0.1370$ absolute jump over the baseline and 100\% coverage across 224,309 offline test proteins.
+
+On the engineering side, \texttt{cafa6-backend} and \texttt{cafa6-frontend} bring real neural inference (\texttt{facebook/esm2\_t33\_650M\_UR50D} mean-pooling paired with the trained 2,400-term PyTorch head) together with exact V4 preview matching and 3-mer Jaccard homology transfer inside a responsive React~19 workspace. Local JSON fallback ensures demos keep running even when MongoDB Atlas blocks an IP address, and explicit \texttt{inference\_mode} banners keep composition fallbacks or legacy pre-fix records from masquerading as model predictions. Alongside it, the \texttt{cafa v4} reference edition preserves a well-structured SQLAlchemy design with strict IUPAC batch validation, CSRF protection, \texttt{scrypt} hashing, audit logging, WAL-mode full-submission indexing, and eight \texttt{pytest} integration tests. Just as important, the static audit in Chapter~\ref{ch:testing} documents concrete security, calibration, and packaging flaws plainly so future contributors know exactly what remains to harden.
+
+\section{Future Work}
+
+The highest-priority next step is closing the security gaps listed in Table~\ref{tab:security_audit}: failing closed when legacy predictions lack \texttt{user\_email}, re-checking active user status and role against the database inside \texttt{admin\_required()}, returning HTTP~403 rather than 401 to non-admins, defaulting \texttt{FLASK\_DEBUG} to \texttt{0}, removing \texttt{tlsAllowInvalidCertificates=True}, porting \texttt{cafa v4}'s \texttt{parse\_fasta()} and \texttt{MAX\_CONTENT\_LENGTH} guards into \texttt{cafa6-backend}, and lowercasing emails consistently.
+
+Automated testing should follow immediately afterward. Porting the eight \texttt{pytest} checks to \texttt{cafa6-backend}---adding coverage for JWT revocation, JSON fallback, provenance tags, and file uploads---paired with Vitest component checks for \texttt{cafa6-frontend} will remove the largest QA blind spot.
+
+On the scientific side, replacing raw \texttt{max()} merging between uncalibrated V2 and V4 scores with a properly calibrated ensemble (using V4's validated thresholds of MF~$0.33$, BP~$0.26$, and CC~$0.40$), running an online DIAMOND index alongside live ESM-2/ESM-C embeddings, and enforcing GO DAG true-path consistency would narrow the gap between live web predictions and the $0.4942$ offline benchmark. Supporting overlapping sliding windows for sequences longer than 1,022 residues would prevent C-terminal truncation on large multidomain proteins.
+
+Finally, operational polish matters for long-term maintainability: moving long ESM-2 passes and 28M-row SQLite indexing onto a background worker queue (such as Celery with Redis), consolidating one canonical \texttt{artifacts/} folder (dropping the three redundant 7.3~MB weight copies and duplicate report JSON), harmonizing the \texttt{go\_terms.json} schema across both editions, and filtering out the 10,608 obsolete GO labels will keep the repository leaner and easier to deploy.
+
+\section{Limitations and Known Weaknesses}
+
+\subsection{Computational and Scientific Weaknesses}
+Live predictions on novel proteins run only the top 2,400-term PyTorch head (1,200 BP, 700 MF, 500 CC), which covers a narrow slice of the 40,122 candidate terms scored offline in V4. Rare functions outside those 2,400 classes cannot be predicted de novo by the web app without an exact V4 lookup hit. In addition, the ESM-2 encoder caps input length at \texttt{ESM\_MAX\_RESIDUES = 1022}, discarding trailing domains in very long proteins, and CPU-only inference requires both a $\approx 2.5$~GB first-run download and multi-second wait times per query. As seen throughout CAFA literature, Biological Process remains noticeably harder (V4 wFmax~$= 0.3880$) than Molecular Function ($0.5635$) or Cellular Component ($0.5311$) because pathway annotations span broader, multi-protein interactions.
+
+\subsection{Architectural and Repository Delimitations}
+Keeping both \texttt{cafa v4} and \texttt{cafa6-backend}/\texttt{cafa6-frontend} in one workspace created drift between session/CSRF auth and JWT auth, differing password minimums (6, 8, and 10 characters across client/server layers), differing FASTA alphabets, and hard-coded relative paths pointing from \texttt{cafa6-backend} into \texttt{../cafa v4/artifacts/}. Because the compressed full submission (\texttt{submission\_v4.tsv.gz}, 168.48~MB) is gitignored, fresh clones carry exact precomputed V4 scores only for the 17 preview proteins until that file is restored manually. Full runtime verification of \texttt{pytest}, \texttt{check\_model.py}, and live UAT scenarios also waits on provisioning Python~3.12 virtual environments and Node packages on a disk with more than the 1.7--1.8~GB currently free.
+
+Even with those bounded constraints, HelixScope stands as a reproducible, honest, and extensible foundation for bringing protein language model predictions into a browser.

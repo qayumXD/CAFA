@@ -1,0 +1,290 @@
+% ==============================
+% Chapter 6 -- Testing and Evaluation
+% ==============================
+
+\chapter{Testing and Evaluation}
+\label{ch:testing}
+
+\section{Testing Strategy}
+
+Verification in this project separates four distinct kinds of evidence so readers never confuse a planned test with an executed pass. First, the reference edition includes an automated eight-test \texttt{pytest} suite (\texttt{cafa v4/tests/test\_api.py}) covering auth, CSRF enforcement, prediction lookups, IUPAC rejection, RBAC, catalog metadata, history filters, and exports. Second, \texttt{cafa6-backend/check\_model.py} acts as a live integration check confirming that the PyTorch head maps onto \texttt{1200 BP / 700 MF / 500 CC} terms and agrees with V4 preview scores (mean $F_1 \ge 0.20$) when run on real ESM-2 embeddings. Third, static syntax and artifact checks were executed directly against the repository tree during this documentation audit. Fourth, all predictive metrics come verbatim from the offline Kaggle-data grouped-holdout reports (\texttt{training\_report\_v3.json}, \texttt{training\_report\_v4.json}, and \texttt{model\_comparison\_v4.csv}).
+
+One workstation constraint must be stated plainly. The audited machine runs Python~3.14.4 with only 1.7--1.8~GB of free disk space, lacks global \texttt{joblib} and \texttt{scikit-learn} installations, and does not yet have \texttt{venv/} or \texttt{node\_modules/} populated. Rather than inventing pass results, the \texttt{pytest} cases and \texttt{check\_model.py} remain labeled \textit{Defined (\texttt{venv} pending)}, while directly executed static checks carry real observed outputs.
+
+\section{Defined Integration Tests and Executed Static Checks}
+
+Table~\ref{tab:api_tests} summarizes every test function implemented inside \texttt{cafa v4/tests/test\_api.py}. Notice that while \texttt{cafa v4} covers core API paths well, it does not yet test file upload, batch FASTA records, deletion, or similarity transfer, and \texttt{cafa6-backend} and \texttt{cafa6-frontend} currently lack automated test files altogether.
+
+\begin{table}[H]
+\centering
+\caption{Integration Test Suite (\texttt{cafa v4/tests/test\_api.py})}
+\label{tab:api_tests}
+\tblsetup
+\begin{tabularx}{\textwidth}{|L{1.2cm}|L{4.4cm}|Y|L{2.5cm}|}
+\hline
+\hdrrow \textbf{Test ID} & \textbf{Function Name} & \textbf{Assertions Covered} & \textbf{Audit Status} \\
+\hline
+IT-01 & \texttt{test\_health\_reports\_\allowbreak model\_and\_database} & HTTP 200, \texttt{database=True}, version \texttt{V4}, 40,122 candidate GO terms & Defined (\texttt{venv} pending) \\
+\hline
+IT-02 & \texttt{test\_registration\_csrf\_\allowbreak and\_exact\_prediction} & Rejects missing CSRF (403); exact \texttt{A0A0C5B5G6} match gives \texttt{v4\_exact}, score $>0.99$; history, detail, TSV export & Defined (\texttt{venv} pending) \\
+\hline
+IT-03 & \texttt{test\_invalid\_amino\_\allowbreak acid\_is\_rejected} & Digits in sequence (\texttt{MTEYKLVVVG123}) return HTTP 400 with ``invalid amino-acid'' error & Defined (\texttt{venv} pending) \\
+\hline
+IT-04 & \texttt{test\_researcher\_cannot\_\allowbreak access\_admin\_api} & Researcher hitting \texttt{/api/admin/system} receives HTTP 403 & Defined (\texttt{venv} pending) \\
+\hline
+IT-05 & \texttt{test\_admin\_can\_list\_\allowbreak users\_and\_reload\_model} & Admin reads user list and reloads V4 artifacts (\texttt{ready=True}) & Defined (\texttt{venv} pending) \\
+\hline
+IT-06 & \texttt{test\_model\_catalog\_and\_\allowbreak evaluation\_exports} & Catalog lists V2/V3/V4 with V4 active; JSON and CSV evaluation exports return valid headers/attachments & Defined (\texttt{venv} pending) \\
+\hline
+IT-07 & \texttt{test\_history\_filters\_\allowbreak and\_profile\_updates} & Search by GO ID, category+\texttt{min\_score}, invalid \texttt{min\_score=2} (400), profile rename, password change, old-password rejection (400) & Defined (\texttt{venv} pending) \\
+\hline
+IT-08 & \texttt{test\_admin\_model\_\allowbreak catalog\_endpoint} & Admin accesses \texttt{/api/admin/models} returning model list & Defined (\texttt{venv} pending) \\
+\hline
+\end{tabularx}
+\end{table}
+
+Table~\ref{tab:static_checks} records the static checks actually run against workspace files, and Figure~\ref{fig:term_verify} captures the condensed command trace.
+
+\begin{table}[H]
+\centering
+\caption{Executed Static and Artifact Verification Checks}
+\label{tab:static_checks}
+\tblsetup
+\begin{tabularx}{\textwidth}{|L{1.45cm}|L{3.7cm}|Y|L{1.45cm}|}
+\hline
+\hdrrow \textbf{Check ID} & \textbf{Verification Target} & \textbf{Observed Output} & \textbf{Status} \\
+\hline
+SA-01 & Python compilation (\texttt{py\_compile}) & 17/17 Python source files across \texttt{cafa6-backend/} and \texttt{cafa v4/} compiled cleanly & Pass \\
+\hline
+SA-02 & PyTorch checkpoint structure & Zip archive; dict keys \texttt{state\_dict}, \texttt{input\_dim=1280}, \texttt{hidden\_dim=512}, \texttt{dropout=0.25}, \texttt{output\_columns} \texttt{int32(2400)} & Pass \\
+\hline
+SA-03 & Duplicate weight hash audit & All 4 copies of \texttt{cafa6\_v2\_esm\_head.\{pt,pth\}} share SHA-256 \texttt{3ddf28fc...972} (redundant 21.9~MB) & Finding \\
+\hline
+SA-04 & Preview TSV statistics & 17 unique proteins, 2,000 rows, 42--133 terms/protein, scores \texttt{0.074065--0.998462} & Pass \\
+\hline
+SA-05 & DIAMOND query FASTA count & 224,309 FASTA headers in \texttt{diamond\_full\_query.fasta} (94~MB) & Pass \\
+\hline
+SA-06 & GO dictionary inspection & 51,986 entries (33,135 BP / 14,001 MF / 4,850 CC); 10,608 entries prefixed \texttt{"obsolete "} & Pass \\
+\hline
+SA-07 & Duplicate report hash check & Both \texttt{training\_report\_v4.json} copies share SHA-256 \texttt{db85daa8...2a1} & Finding \\
+\hline
+SA-08 & Automated test gap scan & 0 automated test files in \texttt{cafa6-backend/} and 0 in \texttt{cafa6-frontend/} & Finding \\
+\hline
+\end{tabularx}
+\end{table}
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.95\textwidth]{Figures/terminal_verification.png}
+\caption{Condensed Verification Trace --- Python Compilation, PyTorch Checkpoint Shapes, Artifact Counts, and Duplicate SHA-256 Checks}
+\label{fig:term_verify}
+\end{figure}
+\FloatBarrier
+
+\section{Model Validation and Quantitative Evaluation}
+
+All performance numbers below originate from official Kaggle CAFA-6 data evaluated on a shared 4,000-protein grouped holdout (\texttt{train\_proteins = 82,404}, \texttt{test\_proteins = 224,309}, \texttt{candidate\_go\_terms = 40,122}). Embedding generation achieved 100\% coverage for both ESM-2 and ESM-C across training and test sets.
+
+\subsection{Version Progression (V1 through V4)}
+
+Table~\ref{tab:model_comparison} lists mean and per-ontology proxy wFmax scores from V1 through V4. Moving from V1's lexical/taxonomy baseline ($0.3572$) to V2's ESM-2 gated ensemble ($0.4411$) delivered the single largest jump ($+0.0840$, or $+23.51\%$ relative), proving how strongly evolutionary language-model embeddings help remote homology. Adding ESM-C and dual-seed fusion in V3 pushed mean wFmax modestly to $0.4483$ raw ($0.4504$ export-equivalent). Bringing in DIAMOND alignment hits and GO graph propagation in V4 drove a second major lift of $+0.0459$ ($+10.24\%$ over raw V3), stopping just $0.0058$ short of the internal $0.50$ target.
+
+\begin{table}[H]
+\centering
+\caption{Model Comparison on Identical Grouped Holdout (\texttt{training\_report\_v3/v4.json})}
+\label{tab:model_comparison}
+\tblsetup
+\begin{tabularx}{\textwidth}{|Y|C{2.1cm}|C{2.0cm}|C{2.0cm}|C{2.0cm}|}
+\hline
+\hdrrow \textbf{Model Version} & \textbf{Mean wFmax} & \textbf{MF wFmax} & \textbf{BP wFmax} & \textbf{CC wFmax} \\
+\hline
+V1 k-mer + taxonomy (baseline, v3 report) & 0.3572 & 0.4042 & 0.2535 & 0.4138 \\
+\hline
+V2 ESM-2 gated ensemble (raw) & 0.4411 & 0.5067 & 0.3170 & 0.4997 \\
+\hline
+V3 multi-PLM ensemble (raw reported) & 0.4483 & 0.5159 & 0.3220 & 0.5070 \\
+\hline
+V3 export-equivalent (propagated) & 0.4504 & 0.5190 & 0.3235 & 0.5086 \\
+\hline
+\textbf{V4 DIAMOND + GO graph} & \textbf{0.4942} & \textbf{0.5635} & \textbf{0.3880} & \textbf{0.5311} \\
+\hline
+\end{tabularx}
+\end{table}
+
+Figures~\ref{fig:wfmax_chart} and~\ref{fig:v4_report_png} show the ontology-level climb alongside the original bar chart exported by the offline V4 notebook.
+
+\begin{figure}[!htb]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    ybar,
+    bar width=9pt,
+    width=0.94\textwidth,
+    height=6.8cm,
+    ymin=0, ymax=0.70,
+    ylabel={Weighted $F_{\max}$ (Grouped Holdout)},
+    symbolic x coords={V1 Baseline,V2 ESM-2,V3 Raw,V3 Export-Eq,V4 DIAMOND+GO},
+    xtick=data,
+    x tick label style={font=\footnotesize},
+    legend style={at={(0.5,1.06)}, anchor=south, legend columns=3, font=\footnotesize, draw=helixBorder},
+    ymajorgrids=true,
+    grid style={dashed, gray!35},
+    nodes near coords={\pgfmathprintnumber[fixed zerofill, precision=3]{\pgfplotspointmeta}},
+    nodes near coords align={vertical},
+    every node near coord/.append style={font=\tiny, rotate=90, anchor=west}
+]
+\addplot[fill=helixTeal, draw=helixNavy] coordinates {(V1 Baseline,0.4042) (V2 ESM-2,0.5067) (V3 Raw,0.5159) (V3 Export-Eq,0.5190) (V4 DIAMOND+GO,0.5635)};
+\addplot[fill=helixAmber, draw=helixNavy] coordinates {(V1 Baseline,0.2535) (V2 ESM-2,0.3170) (V3 Raw,0.3220) (V3 Export-Eq,0.3235) (V4 DIAMOND+GO,0.3880)};
+\addplot[fill=helixBlue, draw=helixNavy] coordinates {(V1 Baseline,0.4138) (V2 ESM-2,0.4997) (V3 Raw,0.5070) (V3 Export-Eq,0.5086) (V4 DIAMOND+GO,0.5311)};
+\legend{MF (F), BP (P), CC (C)}
+\end{axis}
+\end{tikzpicture}
+\caption{Per-Ontology Weighted $F_{\max}$ Progression Across Model Generations (V1--V4)}
+\label{fig:wfmax_chart}
+\end{figure}
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.86\textwidth]{Figures/model_comparison_v4.png}
+\caption{Original V4 Offline Evaluation Chart (\texttt{model\_comparison\_v4.png})}
+\label{fig:v4_report_png}
+\end{figure}
+\FloatBarrier
+
+\subsection{Training Convergence, Threshold Shift, and Ensemble Composition}
+
+The training reports also record neural convergence and component weights that clarify why V4 behaves as it does. Figure~\ref{fig:v3_loss} plots the dual-seed (42 and 2026) binary cross-entropy loss curves from \texttt{training\_report\_v3.json}. Both seeds converge almost identically across 8 cross-validation epochs (dropping from $\approx 0.00545$ to $0.00424$) and 10 final full-training epochs (ending at $0.00414$--$0.00415$), indicating stable optimization without late-epoch divergence.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.96\textwidth]{Figures/v3_fusion_loss_curves.png}
+\caption{V3 Multi-PLM Fusion Head BCE Loss Curves Across 8 CV Epochs and 10 Final Epochs (Seeds 42 and 2026, from \texttt{training\_report\_v3.json})}
+\label{fig:v3_loss}
+\end{figure}
+
+Table~\ref{tab:v2_v4_thresholds} and Figure~\ref{fig:v2_v4_metrics} compare precision, recall, wFmax, and optimal probability thresholds between V2 and V4. Blending DIAMOND and GO graph scores raised \emph{both} precision and recall in every ontology, and shifted the optimal decision cutoffs upward (MF $0.30 \to 0.33$, BP $0.23 \to 0.26$, CC $0.31 \to 0.40$). This upward shift highlights an important calibration mismatch noted in Section~\ref{sec:audit}: \texttt{cafa6-backend/model.py} still applies V2's thresholds when filtering combined scores.
+
+\begin{table}[H]
+\centering
+\caption{Precision, Recall, and $F_{\max}$-Optimal Thresholds (\texttt{training\_report\_v4.json})}
+\label{tab:v2_v4_thresholds}
+\tblsetup
+\begin{tabularx}{\textwidth}{|L{2.8cm}|C{1.4cm}|C{1.4cm}|C{1.4cm}|C{1.2cm}|Y|}
+\hline
+\hdrrow \textbf{Ontology (Model)} & \textbf{wFmax} & \textbf{Prec.} & \textbf{Recall} & \textbf{Thr.} & \textbf{Ensemble Weights} \\
+\hline
+MF --- V2 & 0.5067 & 0.5157 & 0.4979 & 0.30 & \texttt{kmer:1, tax:0.2, knn:1, mlp:1} \\
+\hline
+BP --- V2 & 0.3170 & 0.3093 & 0.3252 & 0.23 & \texttt{kmer:1, tax:0.2, knn:1.5, mlp:1} \\
+\hline
+CC --- V2 & 0.4997 & 0.4706 & 0.5327 & 0.31 & \texttt{kmer:1, tax:0.2, knn:1, mlp:1} \\
+\hline
+\textbf{MF --- V4} & \textbf{0.5635} & \textbf{0.5373} & \textbf{0.5925} & \textbf{0.33} & \texttt{v3:1, diamond:1, graph:0.25} \\
+\hline
+\textbf{BP --- V4} & \textbf{0.3880} & \textbf{0.3721} & \textbf{0.4054} & \textbf{0.26} & \texttt{v3:1, diamond:2, graph:0.25} \\
+\hline
+\textbf{CC --- V4} & \textbf{0.5311} & \textbf{0.5139} & \textbf{0.5495} & \textbf{0.40} & \texttt{v3:1, diamond:0.5, graph:0} \\
+\hline
+\end{tabularx}
+\end{table}
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.98\textwidth]{Figures/v2_vs_v4_metrics.png}
+\caption{Comparison of wFmax, Precision, Recall, and Optimal Decision Threshold Between V2 and V4 Across MF, BP, and CC}
+\label{fig:v2_v4_metrics}
+\end{figure}
+
+Figure~\ref{fig:v4_components} breaks down how V4 combines its three signals. While V3 and GO graph each contribute roughly 40.4 million nonzero scores (versus 26.12 million from DIAMOND), the validation weight search leaned heavily on DIAMOND for Biological Process (weight $2.00$) and assigned zero graph weight to Cellular Component. Offline export (\texttt{submission\_v4.tsv.gz}) spanned 28,038,106 rows across all 224,309 test proteins (100\% coverage, 120--300 terms per protein, scores $0.0242$--$0.9985$, 168.48~MB compressed).
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.96\textwidth]{Figures/v4_component_contributions.png}
+\caption{V4 Ensemble Nonzero Score Volume (Millions) and Selected Per-Ontology Blend Weights}
+\label{fig:v4_components}
+\end{figure}
+
+Examining the bundled 17-protein preview file directly (\texttt{submission\_v4\_preview.tsv}, 2,000 rows) reveals a striking bimodal pattern shown in Figure~\ref{fig:preview_dist}. Most long-tail terms fall below $0.40$, yet nearly 680 rows cluster right near $0.95$--$1.00$ due to strong exact/near-exact homology matches and GO ancestor propagation. Annotation density stays consistent near 120 terms per protein (mean $117.6$), except for \texttt{A5D8V7} with 42 terms.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.96\textwidth]{Figures/preview_score_distribution.png}
+\caption{Score Distribution and Annotation Density Across the 17 Bundled V4 Preview Proteins (\texttt{submission\_v4\_preview.tsv})}
+\label{fig:preview_dist}
+\end{figure}
+\FloatBarrier
+
+\section{Security and Code Quality Audit Findings}
+\label{sec:audit}
+
+Reading every backend and frontend file turned up ten concrete defects worth fixing before any public deployment. Table~\ref{tab:security_audit} prioritizes them by severity and exact file location.
+
+\begin{table}[H]
+\centering
+\caption{Security, Scientific Calibration, and Functional Audit Findings}
+\label{tab:security_audit}
+\tblsetup
+\begin{tabularx}{\textwidth}{|L{1.25cm}|L{1.45cm}|L{4.3cm}|Y|}
+\hline
+\hdrrow \textbf{ID} & \textbf{Severity} & \textbf{Location} & \textbf{Observed Issue} \\
+\hline
+SEC-01 & High & \texttt{cafa6-backend/\allowbreak app.py:809} & Fail-open ownership check: legacy predictions missing \texttt{user\_email} on both docs are readable by any logged-in user. \\
+\hline
+SEC-02 & High & \texttt{cafa6-backend/\allowbreak app.py:841} & \texttt{admin\_required()} trusts the 12h JWT \texttt{role} claim without DB re-verification; demoted/deleted admins keep privileges until expiry. \\
+\hline
+SEC-03 & High & \texttt{cafa6-backend/\allowbreak app.py:1135} & \texttt{FLASK\_DEBUG} defaults to \texttt{'1'}, enabling interactive debugger/tracebacks unless overridden. \\
+\hline
+SEC-04 & High & \texttt{cafa6-backend/\allowbreak app.py:151,170} & Retries MongoDB Atlas with \texttt{tlsAllowInvalid\allowbreak Certificates=True}, disabling TLS verification. \\
+\hline
+SEC-05 & High & \texttt{cafa6-backend/\allowbreak app.py:672} & No server-side FASTA validation or \texttt{MAX\_CONTENT\_\allowbreak LENGTH} limit on sequence submission. \\
+\hline
+SEC-06 & Medium & \texttt{app.py:865} \& \texttt{api.js:19} & Admin guard returns \texttt{401} (not \texttt{403}), causing Axios interceptor to force-logout non-admin callers. \\
+\hline
+ML-01 & Medium & \texttt{cafa6-backend/\allowbreak model.py:481} & Merges uncalibrated V4 ensemble scores and V2 ESM-2 head probabilities via raw \texttt{max()}; applies V2 thresholds (\texttt{0.30/0.23/0.31}) instead of V4 (\texttt{0.33/0.26/0.40}). \\
+\hline
+ML-02 & Medium & \texttt{model\_service.py:\allowbreak 249,314} & \texttt{cafa v4} lacks a minimum 3-mer similarity floor and expects string values in \texttt{go\_terms.json} (incompatible with dict schema in \texttt{cafa6-backend/data/}). \\
+\hline
+UI-01 & Low & \texttt{Login.jsx:56}, \texttt{Register.jsx:66} & Displays generic \texttt{err.message} instead of backend \texttt{err.response?.data?.msg}; \texttt{UpdatePassword.jsx} checks unset \texttt{user.password\_updated}. \\
+\hline
+HYG-01 & Low & \texttt{cafa6-backend/}, \texttt{cafa v4/} & 4 identical 7.3~MB weight copies, duplicate \texttt{training\_report\_v4.json}, unused Vite template assets, deprecated \texttt{datetime.utcnow()}. \\
+\hline
+\end{tabularx}
+\end{table}
+
+\section{User Acceptance Testing (UAT) Protocol}
+
+Once deployed on a machine with Python~3.12, Node~22, and the cached ESM-2 weights, evaluators should execute the checklist in Table~\ref{tab:uat_protocol}. Status entries remain \textit{Pending} until signed off during live testing.
+
+\begin{table}[H]
+\centering
+\caption{User Acceptance Testing (UAT) Evaluation Scenarios}
+\label{tab:uat_protocol}
+\tblsetup
+\begin{tabularx}{\textwidth}{|L{1.45cm}|L{3.3cm}|Y|L{1.8cm}|}
+\hline
+\hdrrow \textbf{UAT ID} & \textbf{Scenario} & \textbf{Acceptance Criterion} & \textbf{Status} \\
+\hline
+UAT-01 & Account Registration \& Login & New user registers as \texttt{researcher}, logs in, refreshes browser, session persists; invalid password shows readable error & Pending \\
+\hline
+UAT-02 & FASTA Validation & Empty input, missing \texttt{>} header, and invalid characters are blocked inline; ABL1 example passes & Pending \\
+\hline
+UAT-03 & Live ESM-2 Prediction & Dashboard displays ``Predicted by the trained ESM2 neural head.'', confidence ring, top-15 chart, and MF/BP/CC summary & Pending \\
+\hline
+UAT-04 & Exact V4 Match & Submitting \texttt{A0A0C5B5G6} reports \texttt{precomputed\_v4} / \texttt{v4\_exact} provenance and top score $>0.99$ & Pending \\
+\hline
+UAT-05 & Filtering \& CSV Export & Search filters by GO ID/keyword; MF/BP/CC chips update table; exported CSV opens cleanly with escaped quotes & Pending \\
+\hline
+UAT-06 & Evaluation Integrity & Evaluation page renders mean wFmax $0.494$, MF $0.564$, BP $0.388$, CC $0.531$, and holdout caveat text & Pending \\
+\hline
+UAT-07 & Admin RBAC Controls & Researcher cannot open \texttt{/admin}; admin promotes/demotes user and cannot delete own account & Pending \\
+\hline
+\end{tabularx}
+\end{table}
+
+\section{Threats to Validity}
+
+Four methodological caveats limit how broadly these numbers should be interpreted. First, \texttt{proxy\_wFmax = 0.4942} was computed on a local 4,000-protein grouped holdout rather than CAFA-6's hidden time-delayed experimental test set; real-world prospective scores can shift meaningfully depending on species and term rarity. Second, external comparisons against tools such as BLAST or DeepGO cannot be claimed without scoring those tools on the exact same holdout protein IDs. Third, unseen sequences submitted through the web app run the 2,400-term V2 ESM-2 head alone rather than the full offline V4 ensemble, so live accuracy tracks V2's head rather than $0.4942$. Fourth, ESM-2 truncates inputs beyond 1,022 residues, and \texttt{go\_terms.json} still contains 10,608 obsolete GO labels that should be excluded or flagged visibly in future releases.
+
+\section{Chapter Summary}
+
+Chapter~6 distinguished defined tests from directly executed static checks, presented the full V1--V4 empirical evaluation with convergence curves, threshold comparisons, component volumes, and preview score distributions, logged ten specific audit defects, framed an honest UAT checklist, and reviewed threats to validity. Chapter~\ref{ch:conclusion} closes the dissertation with takeaways, prioritized next steps, and known limitations.

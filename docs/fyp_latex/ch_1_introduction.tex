@@ -1,0 +1,194 @@
+% ==============================
+% Chapter 1 -- Introduction
+% ==============================
+
+\chapter{Introduction}
+
+% --------------------------------
+% 1.1 Introduction
+% --------------------------------
+
+\section{Introduction}
+
+Every biological function inside a cell depends on proteins acting as enzymes, receptors, transporters, transcription factors, or structural scaffolds. Over the past decade, DNA and RNA sequencing costs dropped fast enough that public archives now hold hundreds of millions of translated amino-acid sequences. Experimental assays have not kept up. Even in heavily curated repositories such as the Universal Protein Resource (UniProt)~\cite{uniprot2023}, only a small fraction of entries carry experimentally confirmed functional annotations, while the remainder rely on automated computational transfer or remain uncharacterized.
+
+Comparing automated predictions across research groups requires a shared vocabulary. The Gene Ontology (GO) Consortium~\cite{ashburner2000go,go2023} provides that vocabulary as a Directed Acyclic Graph (DAG) split into three independent sub-ontologies. Molecular Function (MF, aspect code \texttt{F}) names concrete biochemical activities such as ATP binding (\texttt{GO:0005524}) or protein kinase activity (\texttt{GO:0004672}). Biological Process (BP, aspect code \texttt{P}) captures broader multi-step pathways such as protein phosphorylation (\texttt{GO:0006468}) and signal transduction (\texttt{GO:0007165}). Cellular Component (CC, aspect code \texttt{C}) records the subcellular compartment or complex where the protein acts, for example the nucleus (\texttt{GO:0005634}) or plasma membrane (\texttt{GO:0005886}).
+
+The Critical Assessment of Functional Annotation (CAFA)~\cite{radivojac2013cafa,jiang2016cafa2,zhou2019cafa3} turns this vocabulary into a recurring community benchmark. Instead of rewarding raw classification accuracy (which heavily favors predicting common root terms), CAFA scores models with information-accretion-weighted $F_{\max}$ (\textit{wFmax}) on proteins that gain new experimental annotations after a submission deadline. In the CAFA-6 modeling setup bundled with this project, predictions must span 40,122 candidate GO terms across 82,404 training proteins and 224,309 test proteins.
+
+Even when a researcher finishes training a strong CAFA pipeline, turning that model into everyday software is rarely straightforward. Top solutions usually live as Kaggle notebooks, GPU-only scripts, or multi-gigabyte tab-separated exports that give non-programmers no practical entry point. There is seldom any authentication, input validation for malformed FASTA records, searchable ontology filtering, persistent job history, or clear explanation of whether a score came from a neural network or a fallback lookup. This project addresses that usability gap through \textbf{HelixScope}, a web-based protein function annotation platform wrapping our V1--V4 CAFA-6 modeling work behind a clean researcher interface and role-protected admin tools.
+
+% --------------------------------
+% 1.2 Vision Statement
+% --------------------------------
+
+\section{Vision Statement}
+
+The goal behind HelixScope is straightforward: let students and researchers inspect protein function predictions in a browser without sacrificing scientific honesty about how those scores were produced. Too many academic web demos hide failed model loads behind plausible-looking mock numbers, or print local holdout scores as if they beat established external servers. HelixScope takes the opposite approach. Whenever a user submits a FASTA sequence, the result screen explicitly displays its \texttt{inference\_mode} provenance tag, applies validation-derived decision thresholds per ontology, maps raw GO codes to readable terms from a local 51,986-entry dictionary, and links directly to the training report that backs the evaluation page.
+
+In practical terms, the workspace is built with three everyday users in mind. Biologists and domain researchers want quick sequence checks, aspect filters, confidence summaries, saved history, and spreadsheet-ready exports without touching a terminal. Undergraduate and graduate students learning bioinformatics benefit from seeing how a pretrained protein language model (ESM-2)~\cite{lin2023esm2}, sequence alignment (DIAMOND)~\cite{buchfink2021diamond}, and GO hierarchy cutoffs behave on familiar sequences such as human ABL1 kinase. Finally, instructors or administrators need basic user governance, role checks, artifact health indicators, and downloadable reports to run demos reproducibly on campus machines or laptops.
+
+% --------------------------------
+% 1.3 Related System Analysis
+% --------------------------------
+
+\section{Related System Analysis}
+
+Before settling on HelixScope's design, we reviewed five established protein function prediction systems. Each solves a core slice of the annotation problem well, though none targets a lightweight, self-hosted, multi-user web workspace backed by both a pretrained language model head and precomputed CAFA-6 ensemble evidence.
+
+Sequence-alignment tools such as BLAST+~\cite{altschul1990blast} and DIAMOND~\cite{buchfink2021diamond} remain the workhorses of homology transfer. By matching local amino-acid segments against annotated reference databases, they run fast and explain their hits clearly. DIAMOND in particular achieves orders-of-magnitude speedups over classic BLASTP while preserving sensitivity, which is why our offline V4 pipeline includes DIAMOND hits as a major ensemble signal (26.12 million nonzero scores). On their own, however, alignment binaries fail on remote homologs with low sequence identity and ship purely as command-line executables with no web dashboard, user accounts, or saved history.
+
+Domain-signature pipelines such as InterProScan~\cite{jones2014interproscan} scan sequences against Pfam, CDD, and related profile databases to infer GO mappings. They offer strong precision whenever a protein carries a known conserved motif, but maintaining local signature databases consumes tens of gigabytes of disk space and still struggles on disordered regions or uncharacterized families lacking curated profiles.
+
+Deep learning tools bridge part of that gap. DeepGOPlus~\cite{kulmanov2020deepgoplus} pairs a 1D convolutional neural network with DIAMOND similarity and ontology-aware post-processing, showing that neural features complement alignment scores cleanly. Still, DeepGOPlus is distributed as research code rather than an authenticated web portal, and its CNN encoder lacks the evolutionary context learned by modern Transformer protein language models. PANNZER2~\cite{toronen2022pannzer} does provide a convenient web submission page for biologists, yet it leans on homology ranking and runs as an external hosted server rather than a self-hostable departmental app with RBAC and local storage. At the high end of benchmark performance, NetGO~3.0~\cite{wang2023netgo3} blends ESM-1b embeddings with literature mining, protein-protein interaction graphs, and domain annotations via learning-to-rank models. Its accuracy is impressive, though reproducing those external corpora on a single student laptop is impractical.
+
+Table~\ref{tab:related_systems} summarizes the main trade-offs observed in these tools alongside the design choices made for HelixScope.
+
+\begin{table}[!htb]
+\centering
+\caption{Comparative Analysis of Protein Function Prediction Systems}
+\label{tab:related_systems}
+\tblsetup
+\begin{tabularx}{\textwidth}{|L{2.8cm}|Y|Y|}
+\hline
+\hdrrow \textbf{System / Tool} & \textbf{Observed Limitations} & \textbf{HelixScope Architectural Approach} \\
+\hline
+BLAST+ / DIAMOND \cite{altschul1990blast,buchfink2021diamond} &
+CLI-only execution with no user workspace; reduced sensitivity on distant homologs; no neural representation model. &
+Browser UI with history and exports; keeps DIAMOND offline inside the V4 ensemble; runs a live ESM-2 650M neural head for unseen sequences. \\
+\hline
+InterProScan \cite{jones2014interproscan} &
+Multi-gigabyte local signature databases; limited coverage on proteins without known conserved motifs; batch-focused setup. &
+Compact checked-in artifacts ($\approx 211$~MB total); sequence embeddings generalize past fixed motifs; interactive single- and multi-record input. \\
+\hline
+DeepGOPlus \cite{kulmanov2020deepgoplus} &
+Research-script packaging without login, RBAC, or job archive; shallow CNN encoder; no UI fallback provenance banner. &
+JWT/session auth, RBAC, and saved history; pretrained 650M-parameter ESM-2 encoder; explicit \texttt{inference\_mode} banner on every job. \\
+\hline
+PANNZER2 \cite{toronen2022pannzer} &
+Homology-first scoring; external server dependency limiting local self-hosting; no institutional user or audit management. &
+Combines exact V4 lookup, 3-mer transfer, and ESM-2 inference; self-hostable Flask/React stack with offline JSON or SQLite DB. \\
+\hline
+NetGO 3.0 \cite{wang2023netgo3} &
+Depends on external PPI, domain, and text-mining indexes; complex infrastructure unsuitable for small student setups. &
+CPU-ready local execution ($\approx 4$~GB disk incl.\ ESM-2 cache); transparent JSON/CSV/PNG reports; open repository layout. \\
+\hline
+\end{tabularx}
+\end{table}
+
+% --------------------------------
+% 1.4 Project Deliverables
+% --------------------------------
+
+\section{Project Deliverables}
+
+The CAFA repository contains the software, model artifacts, ontology lookups, verification utilities, and documentation required to run and evaluate HelixScope locally:
+
+\begin{enumerate}[leftmargin=*]
+    \item \textbf{Primary Backend (\texttt{cafa6-backend/}):} A Flask~3.1.3 REST API implementing 14 routes for authentication, SMTP password reset, hybrid prediction, job history, evaluation reporting, and admin governance, persisting records in MongoDB Atlas or falling back to local JSON files in \texttt{db/}.
+    \item \textbf{Hybrid Inference Engine (\texttt{model.py}, \texttt{models/model.py}):} Lazy-loading wrapper around \texttt{facebook/esm2\_t33\_650M\_UR50D} and the trained 2,400-term PyTorch MLP head (\texttt{cafa6\_v2\_esm\_head.pth}), paired with exact V4 preview matching, 3-mer Jaccard homology transfer, validation-derived thresholds, and a labeled composition fallback.
+    \item \textbf{React 19 Web Application (\texttt{cafa6-frontend/}):} A Vite~8 and Tailwind CSS~v4 single-page app offering 12 routed views including split-screen authentication, Overview, FASTA Submission, Results Dashboard (Recharts bar chart, confidence ring, search, aspect chips, CSV export), History, Model Evaluation, and Admin Panel.
+    \item \textbf{Reference SQLAlchemy Edition (\texttt{cafa v4/}):} A standalone Flask~3.1.2 web application featuring Flask-Login sessions, CSRF protection, SQLite/MySQL ORM models (six tables), strict IUPAC batch FASTA validation, CAFA-compatible TSV/JSON exports, audit logging, and the \texttt{build-artifact-index} CLI command.
+    \item \textbf{Shared CAFA-6 Artifacts (\texttt{cafa v4/artifacts/}):} Offline model bundles (\texttt{cafa6\_v3\_core\_model.joblib} and \texttt{cafa6\_v4\_core\_model.joblib}), ESM-2 head weights, the 17-protein preview table (\texttt{submission\_v4\_preview.tsv}), DIAMOND query/database files (224,309 sequences), and V2--V4 evaluation reports.
+    \item \textbf{Local GO Dictionary (\texttt{cafa6-backend/data/go\_terms.json}):} Mapping of 51,986 GO identifiers to term names and sub-ontology namespaces so results render cleanly offline.
+    \item \textbf{Verification Scripts and Suite:} Eight \texttt{pytest} integration tests in \texttt{cafa v4/tests/test\_api.py} plus the live model agreement script \texttt{cafa6-backend/check\_model.py}.
+    \item \textbf{Documentation Package:} Windows setup notes (\texttt{RUN\_INSTRUCTIONS.md}), \texttt{cafa v4/docs/PROJECT\_GUIDE.md}, and this COMSATS FYP LaTeX dissertation with reproducible figure-generation scripts.
+\end{enumerate}
+
+% --------------------------------
+% 1.5 System Limitations / Constraints
+% --------------------------------
+
+\section{System Limitations / Constraints}
+
+A fair evaluation of HelixScope has to keep its practical boundaries in view. Most notably, the headline validation score of wFmax~$= 0.4942$ belongs to the full offline V4 pipeline run on Kaggle GPUs, which combines V3 multi-PLM fusion, DIAMOND sequence alignments, and a 5,000-term GO graph. When a user submits a brand-new sequence that is absent from the bundled V4 preview table, the live web server executes only the trained V2 ESM-2 neural head covering 2,400 GO terms (1,200 BP, 700 MF, and 500 CC). That head supplies real neural predictions, but it does not replicate the entire 40,122-term offline ensemble.
+
+Two hardware constraints also shape runtime behavior. First, ESM-2 650M enforces a context ceiling of 1,022 amino-acid residues (plus \texttt{<cls>} and \texttt{<eos>} tokens), so longer multidomain proteins are truncated before mean-pooling. Second, first-time execution downloads roughly 2.5~GB of pretrained weights from Hugging Face Hub and runs noticeably slower on CPU-only laptops unless preloaded at startup with \texttt{CAFA6\_PRELOAD=1}. Finally, the full 224,309-protein compressed submission (\texttt{submission\_v4.tsv.gz}, 168.48~MB) exceeds typical Git repository limits and is excluded via \texttt{.gitignore}; without copying it locally and building the SQLite index, exact V4 lookups are limited to the 17 proteins in \texttt{submission\_v4\_preview.tsv}. Per the training report's \texttt{claim\_rule}, all comparisons remain scoped to the identical 4,000-protein grouped holdout rather than external leaderboards.
+
+% --------------------------------
+% 1.6 Tools and Technologies
+% --------------------------------
+
+\section{Tools and Technologies}
+
+Python serves as the backbone for both web APIs and neural inference because PyTorch, Hugging Face Transformers, scikit-learn, and joblib interoperate directly with the Kaggle-trained artifacts. On the browser side, React~19, Vite~8, and Tailwind CSS~v4 keep rendering responsive while Recharts handles interactive confidence and version-comparison plots. Table~\ref{tab:tools_tech} lists the exact pinned versions declared in \texttt{cafa6-backend/requirements.txt}, \texttt{cafa v4/requirements.txt}, and \texttt{cafa6-frontend/package.json}.
+
+\begin{table}[!htb]
+\centering
+\caption{System Technology Stack and Declared Versions}
+\label{tab:tools_tech}
+\tblsetup
+\begin{tabularx}{\textwidth}{|L{3.9cm}|L{2.8cm}|Y|}
+\hline
+\hdrrow \textbf{Tool / Technology} & \textbf{Version} & \textbf{Role in HelixScope} \\
+\hline
+Python & 3.12 (target) & Backend runtime for Flask APIs, PyTorch, and artifacts \\
+\hline
+Flask / Flask-CORS & 3.1.3 / 6.0.5 & REST API server and cross-origin rules (\texttt{cafa6-backend}) \\
+\hline
+Flask-JWT-Extended & 4.7.4 & Stateless Bearer JWT authentication and claims \\
+\hline
+bcrypt / itsdangerous & 5.1.0 / 2.2.0 & Salted password hashing and timed reset tokens \\
+\hline
+Flask-Mail & 0.10.0 & SMTP password-reset email dispatch \\
+\hline
+PyMongo[srv] & 4.20.3 & MongoDB Atlas persistence (local JSON fallback when offline) \\
+\hline
+PyTorch (CPU wheel) & 2.16.0 & Execution of \texttt{ESMHeadModel} and ESM-2 inference \\
+\hline
+Transformers / Tokenizers & 5.27.1 / 0.23.3 & Loading \texttt{facebook/esm2\_t33\_650M\_UR50D} \\
+\hline
+NumPy / SciPy / scikit-learn & 2.5.5 / 1.18.1 / 1.10.0 & Tensor math and serialized artifact support \\
+\hline
+joblib & 1.6.0 & Deserializing \texttt{cafa6\_v4\_core\_model.joblib} \\
+\hline
+React / React Router DOM & 19.2.5 / 7.14.2 & Component-based SPA and client-side routing \\
+\hline
+Vite / Node.js & 8.0.10 / 22 LTS & Dev server, HMR, and production bundling \\
+\hline
+Tailwind CSS & 4.2.4 & HelixScope clinical-teal styling system \\
+\hline
+Axios / Recharts / Lucide & 1.16 / 3.8.1 / 1.14 & HTTP client, charts, and vector iconography \\
+\hline
+Flask-SQLAlchemy / Login & 3.1.1 / 0.6.3 & Reference ORM and cookie-session auth (\texttt{cafa v4}) \\
+\hline
+PyMySQL / SQLite & 1.1.2 / stdlib & MySQL~8 and zero-setup SQLite backends (\texttt{cafa v4}) \\
+\hline
+pytest & 8.4.2 & Automated integration testing (\texttt{cafa v4}) \\
+\hline
+\end{tabularx}
+\end{table}
+
+% --------------------------------
+% 1.7 Relevance to Course Modules
+% --------------------------------
+
+\section{Relevance to Course Modules}
+
+Work on HelixScope pulls together concepts taught across several core courses in the BS Computer Science program at \universityName.
+
+\subsection{Programming Fundamentals and OOP}
+Encapsulation keeps machine learning dependencies out of Flask route handlers. Both \texttt{CAFAPredictor} and \texttt{CompositionPredictor} expose the same \texttt{predict\_with\_info()} interface, allowing \texttt{app.py} to fall back gracefully without rewriting serialization logic. In \texttt{cafa v4}, SQLAlchemy classes map cleanly onto relational tables and enforce object-level cascades.
+
+\subsection{Data Structures and Algorithms}
+Homology transfer models each protein as a set of overlapping 3-mers and computes Jaccard overlap $|A \cap B| / |A \cup B|$. Exact sequence matching relies on SHA-256 hash lookups in $O(1)$ average time. Gene Ontology terms naturally form a Directed Acyclic Graph (DAG), and the optional full-submission indexer streams 28 million rows into B-tree-indexed SQLite tables using bounded memory batches.
+
+\subsection{Artificial Intelligence and Deep Learning}
+The modeling pipeline applies transfer learning from a 650M-parameter Transformer protein language model (ESM-2), trains a LayerNorm--Linear--GELU--Dropout--Linear multi-label head with binary cross-entropy loss, blends alignment and language-model signals, and tunes decision thresholds separately per ontology to optimize weighted $F_{\max}$ under severe class imbalance.
+
+\subsection{Database Systems}
+Maintaining both editions provides a direct comparison between relational normalization and document storage. The reference \texttt{cafa v4} schema spreads records across six linked tables with composite unique constraints and foreign-key cascades, whereas \texttt{cafa6-backend} stores embedded \texttt{go\_terms} arrays inside MongoDB documents (or JSON arrays offline).
+
+\subsection{Web Engineering and Information Security}
+Implementing multi-user access exercised password hashing (\texttt{bcrypt} and \texttt{scrypt}), JWT Bearer tokens, \texttt{HttpOnly} session cookies, constant-time CSRF checks (\texttt{hmac.compare\_digest}), timed signed reset links, CORS allow-lists, RBAC guards, CSP response headers, and XSS-safe DOM escaping.
+
+\subsection{Software Engineering and Quality Assurance}
+Iterating from V1 to V4 and across two web architectures followed a staged SDLC backed by formal requirements, UML modeling, Git history, automated integration tests in \texttt{cafa v4}, and a critical static code audit documented in Chapter~\ref{ch:testing}.
+
+% --------------------------------
+% 1.8 Chapter Summary
+% --------------------------------
+
+\section{Chapter Summary}
+
+Chapter~1 laid out the biological motivation behind protein function prediction, reviewed the CAFA-6 benchmark and Gene Ontology structure, and compared five existing annotation tools against HelixScope. It also inventoried the project's software and artifact deliverables, outlined key hardware and modeling constraints, listed exact dependency versions, and linked the system to core CS coursework. Chapter~\ref{ch:problem_def} moves from motivation to a formal problem definition, scope, and module breakdown.

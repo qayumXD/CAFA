@@ -1,0 +1,785 @@
+% ==============================
+% Chapter 4 -- Software Design
+% ==============================
+
+\chapter{Software Design}
+\label{ch:sdd}
+
+\section{Introduction}
+
+This chapter presents the Software Design Document (SDD) for HelixScope. It translates the requirements in Chapter~\ref{ch:requirements} into system context, layered architecture, behavioral UML diagrams (activity, sequence, and state transition), structural UML diagrams (class diagram), Level~1 and Level~2 Data Flow Diagrams (DFDs), Entity-Relationship (ER) and document schemas, and a complete data dictionary grounded directly in the source code.
+
+\section{Design Methodology}
+
+HelixScope follows a layered client--server architecture built around four pragmatic design rules. First, browser rendering stays completely separated from backend logic: both the React~19 SPA (\texttt{cafa6-frontend/}) and the vanilla JS interface (\texttt{cafa v4/}) talk strictly to JSON REST endpoints rather than mixing templates with database queries. Second, heavyweight machine learning libraries (\texttt{torch}, \texttt{transformers}, and \texttt{joblib}) sit isolated inside dedicated adapter modules (\texttt{model.py} and \texttt{model\_service.py}), using lazy loading plus thread locks (\texttt{threading.Lock} and \texttt{RLock}) so cold startup stays fast and weights are never loaded twice.
+
+The remaining two rules prioritize reliability and honesty. Persistence is abstracted away from any single cloud host: \texttt{cafa6-backend} switches automatically from MongoDB Atlas to local JSON files under \texttt{db/} when connectivity fails, while \texttt{cafa v4} toggles between SQLite and MySQL~8 through SQLAlchemy's \texttt{DATABASE\_URL}. Finally, prediction payloads embed provenance directly inside their JSON contract (\texttt{inference\_mode}, \texttt{matched\_protein\_id}, \texttt{similarity}, \texttt{confidence\_threshold}, and a plain-language \texttt{message}), ensuring every consumer knows exactly how a score originated.
+
+\section{System Overview}
+
+Figure~\ref{fig:context} depicts the System Context Diagram showing external actors, upstream model/data services, and persistence boundaries around HelixScope.
+
+\begin{figure}[!htb]
+\centering
+\begin{tikzpicture}[
+    scale=0.84, transform shape,
+    ext/.style={draw=helixNavy, thick, fill=helixBg, rounded corners=4pt, align=center, minimum width=2.9cm, minimum height=1.1cm, font=\scriptsize\bfseries},
+    core/.style={draw=helixTeal, very thick, fill=helixTealSoft!65, circle, align=center, minimum size=3.3cm, font=\small\bfseries, text=helixNavy},
+    arr/.style={-{Stealth[length=2mm]}, draw=helixSlate, semithick}
+]
+\node[core] (sys) at (0,0) {HelixScope\\CAFA-6\\System};
+
+\node[ext] (res) at (-6.4, 2.2) {Researcher /\\Student};
+\node[ext] (adm) at (-6.4, -2.2) {System\\Administrator};
+\node[ext] (hf)  at (6.4, 2.5) {Hugging Face Hub\\(ESM-2 650M)};
+\node[ext] (db)  at (6.4, 0.0) {MongoDB Atlas /\\SQLite / MySQL};
+\node[ext] (smtp) at (6.4, -2.5) {SMTP Mail\\Server};
+
+\draw[arr] (res.east) -- node[above, sloped, font=\tiny]{FASTA / Auth / Filters} (sys.145);
+\draw[arr] (sys.168) -- node[below, sloped, font=\tiny]{GO Terms / Charts / CSV} (res.south east);
+
+\draw[arr] (adm.north east) -- node[above, sloped, font=\tiny]{RBAC / Reload / Index} (sys.200);
+\draw[arr] (sys.222) -- node[below, sloped, font=\tiny]{Metrics / Audit / Status} (adm.east);
+
+\draw[arr] (hf.west) -- node[above, sloped, font=\tiny]{Weights (first run, 2.5 GB)} (sys.28);
+\draw[arr] (sys.8) -- node[above, font=\tiny]{CRUD / Queries} (db.168);
+\draw[arr] (db.192) -- node[below, font=\tiny]{Records} (sys.352);
+\draw[arr] (sys.332) -- node[below, sloped, font=\tiny]{Reset Token Email} (smtp.west);
+\end{tikzpicture}
+\caption{HelixScope System Context Diagram}
+\label{fig:context}
+\end{figure}
+\FloatBarrier
+
+\section{Architectural Design}
+
+Figure~\ref{fig:architecture} presents the 6-layer architecture spanning the React + Flask/ESM-2 edition and its shared artifact store in \texttt{cafa v4/artifacts/}.
+
+\begin{figure}[!htb]
+\centering
+\begin{tikzpicture}[
+    scale=0.88, transform shape,
+    layer/.style={draw=helixNavy, thick, rounded corners=5pt, minimum width=13.2cm, minimum height=1.1cm, fill=white},
+    box/.style={draw=helixTeal, semithick, rounded corners=3pt, fill=helixTealSoft!50, font=\scriptsize, align=center, minimum height=0.72cm},
+    boxdark/.style={draw=helixNavy, semithick, rounded corners=3pt, fill=helixNavy, text=white, font=\scriptsize\bfseries, align=center, minimum height=0.72cm},
+    boxwarn/.style={draw=helixAmber, semithick, rounded corners=3pt, fill=helixAmberSoft, font=\scriptsize, align=center, minimum height=0.72cm},
+    arr/.style={-{Stealth[length=2mm]}, draw=helixNavy, semithick}
+]
+% Layer 1: Presentation
+\node[layer, fill=helixBg] (L1) at (0, 6.0) {};
+\node[font=\tiny\bfseries, text=helixSlate, anchor=west] at (-6.4, 6.38) {L1 --- PRESENTATION};
+\node[boxdark, minimum width=3.5cm] at (-4.0, 5.88) {React 19 + Vite 8 SPA};
+\node[box, minimum width=3.2cm] at (0.0, 5.88) {Recharts / Tailwind v4};
+\node[box, minimum width=3.5cm] at (4.1, 5.88) {Reference HTML/JS (\texttt{cafa v4})};
+
+% Layer 2: API / Auth
+\node[layer] (L2) at (0, 4.5) {};
+\node[font=\tiny\bfseries, text=helixSlate, anchor=west] at (-6.4, 4.88) {L2 --- API \& SECURITY};
+\node[box, minimum width=3.8cm] at (-3.8, 4.38) {Flask REST API (\texttt{app.py})};
+\node[box, minimum width=3.4cm] at (0.2, 4.38) {JWT / Flask-Login + CSRF};
+\node[box, minimum width=3.2cm] at (4.1, 4.38) {CORS / RBAC Guards};
+
+% Layer 3: Validation & Services
+\node[layer, fill=helixBg] (L3) at (0, 3.0) {};
+\node[font=\tiny\bfseries, text=helixSlate, anchor=west] at (-6.4, 3.38) {L3 --- DOMAIN SERVICES};
+\node[box, minimum width=3.6cm] at (-3.9, 2.88) {FASTA Parser \& SHA-256};
+\node[box, minimum width=3.6cm] at (0.1, 2.88) {GO Metadata Resolver};
+\node[box, minimum width=3.3cm] at (4.1, 2.88) {CSV / TSV / JSON Export};
+
+% Layer 4: Inference Engine
+\node[layer] (L4) at (0, 1.5) {};
+\node[font=\tiny\bfseries, text=helixSlate, anchor=west] at (-6.4, 1.88) {L4 --- HYBRID INFERENCE};
+\node[box, minimum width=2.9cm] at (-4.3, 1.38) {Exact V4 Lookup};
+\node[box, minimum width=2.9cm] at (-1.1, 1.38) {3-mer Homology\\($\text{Jaccard}\ge 0.30$)};
+\node[boxdark, minimum width=3.1cm] at (2.2, 1.38) {ESM-2 + MLP Head};
+\node[boxwarn, minimum width=2.2cm] at (5.1, 1.38) {Composition\\Fallback};
+
+% Layer 5: Shared Research Artifacts
+\node[layer, fill=helixBg] (L5) at (0, 0.0) {};
+\node[font=\tiny\bfseries, text=helixSlate, anchor=west] at (-6.4, 0.38) {L5 --- SHARED ARTIFACTS (\texttt{cafa v4/artifacts/})};
+\node[box, minimum width=3.2cm] at (-4.2, -0.12) {\texttt{v2\_esm\_head.pth}};
+\node[box, minimum width=3.2cm] at (-0.8, -0.12) {\texttt{v4\_core\_model.joblib}};
+\node[box, minimum width=3.0cm] at (2.5, -0.12) {\texttt{preview.tsv} / FASTA};
+\node[box, minimum width=2.4cm] at (5.3, -0.12) {\texttt{report\_v4.json}};
+
+% Layer 6: Persistence
+\node[layer] (L6) at (0, -1.5) {};
+\node[font=\tiny\bfseries, text=helixSlate, anchor=west] at (-6.4, -1.12) {L6 --- PERSISTENCE};
+\node[box, minimum width=3.4cm] at (-4.0, -1.62) {MongoDB Atlas / \texttt{db/*.json}};
+\node[box, minimum width=3.4cm] at (0.0, -1.62) {SQLite / MySQL (\texttt{cafa v4})};
+\node[box, minimum width=3.4cm] at (4.1, -1.62) {\texttt{go\_terms.json} (51,986)};
+
+\foreach \yA/\yB in {5.45/5.05, 3.95/3.55, 2.45/2.05, 0.95/0.55, -0.55/-0.95} {
+    \draw[arr] (0, \yA) -- (0, \yB);
+}
+\end{tikzpicture}
+\caption{HelixScope 6-Layer Modular Full-Stack Architecture}
+\label{fig:architecture}
+\end{figure}
+\FloatBarrier
+
+\section{Activity Diagrams}
+
+\subsection{Sequence Submission and Hybrid Prediction Workflow}
+
+Figure~\ref{fig:act_predict} models the decision flow executed inside \texttt{CAFAPredictor.predict\_with\_info()}.
+
+\begin{figure}[!htb]
+\centering
+\begin{tikzpicture}[
+    scale=0.84, transform shape,
+    startstop/.style={circle, fill=helixNavy, minimum size=0.4cm},
+    act/.style={rectangle, rounded corners=4pt, draw=helixTeal, thick, fill=helixTealSoft!50, align=center, font=\scriptsize, minimum width=3.3cm, minimum height=0.62cm},
+    dec/.style={diamond, aspect=2.2, draw=helixAmber, thick, fill=helixAmberSoft, align=center, font=\tiny, inner sep=1pt},
+    warn/.style={rectangle, rounded corners=4pt, draw=helixAmber, thick, fill=helixAmberSoft, align=center, font=\scriptsize, minimum width=3.4cm, minimum height=0.62cm},
+    arr/.style={-{Stealth[length=2mm]}, draw=helixNavy, semithick}
+]
+\node[startstop] (s) at (0, 6.4) {};
+\node[act] (a1) at (0, 5.5) {Receive FASTA \& Sequence Name};
+\node[act] (a2) at (0, 4.5) {Parse Header, Clean AAs, Compute SHA-256};
+\node[dec] (d1) at (0, 3.25) {Exact ID / Hash\\in V4 Preview?};
+\node[act] (a3) at (-4.3, 3.25) {Load V4 Scores\\(\texttt{precomputed\_v4})};
+\node[dec] (d2) at (0, 1.75) {Best 3-mer\\Jaccard $\ge 0.30$?};
+\node[act] (a4) at (-4.3, 1.75) {Scale Scores by $\sqrt{\text{sim}}$\\(\texttt{homology\_transfer})};
+\node[act] (a5) at (0, 0.35) {Run ESM-2 650M + PyTorch Head\\(mean-pool, max 1,022 aa)};
+\node[dec] (d3) at (0, -1.0) {Any Source\\Produced Scores?};
+\node[warn] (a6) at (4.4, -1.0) {Composition Heuristic\\(\texttt{composition\_fallback})};
+\node[act] (a7) at (0, -2.35) {Max-Merge, Drop 5 Root GO IDs,\\Apply Per-Ontology Thresholds};
+\node[act] (a8) at (0, -3.4) {Resolve Names, Persist Job, Return JSON};
+\node[startstop, double] (e) at (0, -4.3) {};
+
+\draw[arr] (s) -- (a1);
+\draw[arr] (a1) -- (a2);
+\draw[arr] (a2) -- (d1);
+\draw[arr] (d1) -- node[above, font=\tiny]{Yes} (a3);
+\draw[arr] (d1) -- node[right, font=\tiny]{No} (d2);
+\draw[arr] (d2) -- node[above, font=\tiny]{Yes} (a4);
+\draw[arr] (d2) -- node[right, font=\tiny]{No} (a5);
+\draw[arr] (a3) |- (a5);
+\draw[arr] (a4) |- (a5);
+\draw[arr] (a5) -- (d3);
+\draw[arr] (d3) -- node[above, font=\tiny]{No} (a6);
+\draw[arr] (d3) -- node[right, font=\tiny]{Yes} (a7);
+\draw[arr] (a6) |- (a8);
+\draw[arr] (a7) -- (a8);
+\draw[arr] (a8) -- (e);
+\end{tikzpicture}
+\caption{Activity Diagram --- Hybrid Protein Function Prediction Workflow}
+\label{fig:act_predict}
+\end{figure}
+\FloatBarrier
+
+\subsection{Authentication and Password Reset Workflow}
+
+Figure~\ref{fig:act_auth} summarizes registration, login, and timed-token password recovery in \texttt{cafa6-backend}.
+
+\begin{figure}[!htb]
+\centering
+\begin{tikzpicture}[
+    scale=0.86, transform shape,
+    startstop/.style={circle, fill=helixNavy, minimum size=0.38cm},
+    act/.style={rectangle, rounded corners=4pt, draw=helixBlue, thick, fill=helixBg, align=center, font=\scriptsize, minimum width=3.1cm, minimum height=0.6cm},
+    dec/.style={diamond, aspect=2.1, draw=helixAmber, thick, fill=helixAmberSoft, align=center, font=\tiny, inner sep=1pt},
+    arr/.style={-{Stealth[length=2mm]}, draw=helixNavy, semithick}
+]
+\node[startstop] (s) at (0, 3.8) {};
+\node[act] (a1) at (0, 2.9) {User Submits Email via\\Forgot Password Form};
+\node[dec] (d1) at (0, 1.7) {Email Found\\in DB?};
+\node[act] (a2) at (4.3, 1.7) {Return Generic 200\\(No Enumeration)};
+\node[act] (a3) at (0, 0.4) {Sign 30-min Token (\texttt{itsdangerous}),\\Persist Token \& Send SMTP Email};
+\node[act] (a4) at (0, -0.7) {User Opens Reset Link $\to$\\Verify Token Validity};
+\node[dec] (d2) at (0, -1.9) {Token Valid\\\& Matches DB?};
+\node[act] (a5) at (4.3, -1.9) {Show Invalid / Expired\\Link Message};
+\node[act] (a6) at (0, -3.1) {Hash New Password (\texttt{bcrypt}),\\Clear Token, Redirect to Login};
+\node[startstop, double] (e) at (0, -4.05) {};
+
+\draw[arr] (s) -- (a1);
+\draw[arr] (a1) -- (d1);
+\draw[arr] (d1) -- node[above, font=\tiny]{No} (a2);
+\draw[arr] (d1) -- node[right, font=\tiny]{Yes} (a3);
+\draw[arr] (a3) -- (a4);
+\draw[arr] (a4) -- (d2);
+\draw[arr] (d2) -- node[above, font=\tiny]{No} (a5);
+\draw[arr] (d2) -- node[right, font=\tiny]{Yes} (a6);
+\draw[arr] (a6) -- (e);
+\end{tikzpicture}
+\caption{Activity Diagram --- Password Reset Token Workflow}
+\label{fig:act_auth}
+\end{figure}
+\FloatBarrier
+
+\subsection{Optional Full V4 SQLite Index Build Workflow}
+
+Figure~\ref{fig:act_index} illustrates atomic streaming indexing in \texttt{cafa v4/app/services/model\_service.py}.
+
+\begin{figure}[!htb]
+\centering
+\begin{tikzpicture}[
+    scale=0.80, transform shape,
+    act/.style={rectangle, rounded corners=4pt, draw=helixTeal, thick, fill=helixTealSoft!45, align=center, font=\scriptsize, minimum width=3.1cm, minimum height=0.82cm},
+    arr/.style={-{Stealth[length=2mm]}, draw=helixNavy, semithick}
+]
+\node[act] (n1) at (-6.0, 0) {Verify \texttt{submission\_v4.tsv.gz}\\and \texttt{query.fasta} Exist};
+\node[act] (n2) at (-2.0, 0) {Create Temp SQLite\\WAL Schema};
+\node[act] (n3) at (2.0, 0) {Stream 28M Rows\\($\ge$\texttt{min\_score}, 25k batches)};
+\node[act] (n4) at (6.0, 0) {Hash 224k Sequences\\(10k batches)};
+\node[act] (n5) at (2.0, -1.7) {Write Metadata \&\\Commit Transaction};
+\node[act] (n6) at (-2.0, -1.7) {Atomic Swap via\\\texttt{os.replace()}};
+\draw[arr] (n1) -- (n2);
+\draw[arr] (n2) -- (n3);
+\draw[arr] (n3) -- (n4);
+\draw[arr] (n4) |- (n5);
+\draw[arr] (n5) -- (n6);
+\end{tikzpicture}
+\caption{Activity Diagram --- Streaming Full V4 Submission Index Build}
+\label{fig:act_index}
+\end{figure}
+\FloatBarrier
+
+\section{Class Diagram}
+
+Figure~\ref{fig:class_diag} captures the primary classes across both the ESM-2 inference backend and the relational SQLAlchemy edition.
+
+\begin{figure}[!htb]
+\centering
+\begin{tikzpicture}[
+    scale=0.78, transform shape,
+    cls/.style={rectangle split, rectangle split parts=3, draw=helixNavy, thick, fill=white, font=\scriptsize, text width=4.1cm, align=left},
+    titlebg/.style={rectangle split part fill={helixTealSoft, white, white}},
+    rel/.style={-{Stealth[length=2mm]}, draw=helixSlate, semithick},
+    comp/.style={{Diamond[fill=helixNavy]}-, draw=helixNavy, semithick}
+]
+\node[cls, titlebg] (pred) at (0, 2.8) {
+    \textbf{CAFAPredictor}
+    \nodepart{second}
+    \texttt{- weights\_path: Path}\\
+    \texttt{- head\_go\_terms: list[str]}\\
+    \texttt{- candidate\_terms: list[str]}\\
+    \texttt{- preview\_predictions: dict}\\
+    \texttt{- torch\_model: ESMHeadModel}
+    \nodepart{third}
+    \texttt{+ load()}\\
+    \texttt{+ predict\_with\_info(...)}\\
+    \texttt{- \_nearest\_preview(seq)}\\
+    \texttt{- \_run\_head(clean\_seq)}
+};
+
+\node[cls, titlebg] (emb) at (-5.6, 2.8) {
+    \textbf{ESM2Embedder}
+    \nodepart{second}
+    \texttt{- model\_name: str}\\
+    \texttt{- tokenizer: AutoTokenizer}\\
+    \texttt{- model: EsmModel}\\
+    \texttt{- \_lock: threading.Lock}
+    \nodepart{third}
+    \texttt{+ available(): bool}\\
+    \texttt{+ embed(seq): ndarray}
+};
+
+\node[cls, titlebg] (head) at (-5.6, -1.2) {
+    \textbf{ESMHeadModel (nn.Module)}
+    \nodepart{second}
+    \texttt{- input\_dim: int = 1280}\\
+    \texttt{- hidden\_dim: int = 512}\\
+    \texttt{- output\_dim: int = 2400}\\
+    \texttt{- network: Sequential}
+    \nodepart{third}
+    \texttt{+ forward(x): Tensor}
+};
+
+\node[cls, titlebg] (comp) at (0, -1.2) {
+    \textbf{CompositionPredictor}
+    \nodepart{second}
+    \texttt{(no model weights)}
+    \nodepart{third}
+    \texttt{+ predict\_with\_info(...)}\\
+    \texttt{+ predict(...)}
+};
+
+\node[cls, titlebg] (ms) at (5.6, 2.8) {
+    \textbf{ModelService (cafa v4)}
+    \nodepart{second}
+    \texttt{- artifact\_dir: Path}\\
+    \texttt{- index\_path: Path}\\
+    \texttt{- term\_aspect: dict}\\
+    \texttt{- preview\_predictions: dict}
+    \nodepart{third}
+    \texttt{+ ensure\_loaded() / reload()}\\
+    \texttt{+ predict(seq, pid, thr)}\\
+    \texttt{+ build\_full\_index(min\_s)}
+};
+
+\node[cls, titlebg] (fasta) at (5.6, -1.2) {
+    \textbf{FastaRecord (dataclass)}
+    \nodepart{second}
+    \texttt{+ protein\_id: str}\\
+    \texttt{+ description: str}\\
+    \texttt{+ sequence: str}
+    \nodepart{third}
+    \texttt{+ sequence\_hash: str}
+};
+
+\draw[comp] (pred.west) -- node[above, font=\tiny]{uses} (emb.east);
+\draw[comp] (pred.south west) -- node[above, sloped, font=\tiny]{loads} (head.north east);
+\draw[rel, dashed] (comp.north) -- node[right, font=\tiny]{fallback} (pred.south);
+\draw[rel, dashed] (ms.south) -- node[right, font=\tiny]{validates} (fasta.north);
+\end{tikzpicture}
+\caption{HelixScope Static Class Diagram --- Inference and Domain Services}
+\label{fig:class_diag}
+\end{figure}
+\FloatBarrier
+
+\section{Sequence Diagrams}
+
+\subsection{Authenticated Prediction Request Lifecycle}
+
+\begin{figure}[!htb]
+\centering
+\begin{tikzpicture}[
+    scale=0.84, transform shape,
+    part/.style={rectangle, rounded corners=3pt, draw=helixNavy, thick, fill=helixTealSoft!60, font=\scriptsize\bfseries, minimum width=2.3cm, minimum height=0.65cm},
+    msg/.style={-{Stealth[length=2mm]}, draw=helixNavy, semithick},
+    ret/.style={-{Stealth[length=2mm]}, draw=helixSlate, semithick, dashed}
+]
+\node[part] (u) at (0,0) {React SPA};
+\node[part] (api) at (3.6,0) {Flask API};
+\node[part] (pr) at (7.2,0) {CAFAPredictor};
+\node[part] (esm) at (10.8,0) {ESM2 + Head};
+\node[part] (db) at (14.4,0) {Mongo / JSON};
+
+\foreach \x in {0, 3.6, 7.2, 10.8, 14.4} {
+    \draw[helixSlate, dotted, thick] (\x, -0.35) -- (\x, -5.9);
+}
+
+\draw[msg] (0,-1.0) -- node[above, font=\tiny]{\texttt{POST /api/sequences/submit} (JWT)} (3.6,-1.0);
+\draw[msg] (3.6,-1.7) -- node[above, font=\tiny]{\texttt{predict\_with\_info(fasta)}} (7.2,-1.7);
+\draw[msg] (7.2,-2.4) -- node[above, font=\tiny]{\texttt{embed(seq)} + forward} (10.8,-2.4);
+\draw[ret] (10.8,-3.1) -- node[above, font=\tiny]{2,400 sigmoid probs} (7.2,-3.1);
+\draw[ret] (7.2,-3.8) -- node[above, font=\tiny]{(terms, \texttt{inference\_mode})} (3.6,-3.8);
+\draw[msg] (3.6,-4.5) -- node[above, font=\tiny]{insert sequence + prediction} (14.4,-4.5);
+\draw[ret] (3.6,-5.3) -- node[above, font=\tiny]{201 Created (\texttt{job\_id}, \texttt{go\_terms})} (0,-5.3);
+\end{tikzpicture}
+\caption{Sequence Diagram --- Authenticated Prediction Request Lifecycle}
+\label{fig:seq_pred}
+\end{figure}
+
+\subsection{Password Reset Token Lifecycle}
+
+\begin{figure}[!htb]
+\centering
+\begin{tikzpicture}[
+    scale=0.84, transform shape,
+    part/.style={rectangle, rounded corners=3pt, draw=helixNavy, thick, fill=helixBg, font=\scriptsize\bfseries, minimum width=2.4cm, minimum height=0.65cm},
+    msg/.style={-{Stealth[length=2mm]}, draw=helixNavy, semithick},
+    ret/.style={-{Stealth[length=2mm]}, draw=helixSlate, semithick, dashed}
+]
+\node[part] (u) at (0,0) {User Browser};
+\node[part] (api) at (4.2,0) {Flask Auth};
+\node[part] (db) at (8.4,0) {Users Store};
+\node[part] (m) at (12.6,0) {SMTP Mail};
+
+\foreach \x in {0, 4.2, 8.4, 12.6} {
+    \draw[helixSlate, dotted, thick] (\x, -0.35) -- (\x, -5.0);
+}
+
+\draw[msg] (0,-1.0) -- node[above, font=\tiny]{\texttt{POST /forgot-password}} (4.2,-1.0);
+\draw[msg] (4.2,-1.65) -- node[above, font=\tiny]{save signed token + 30m expiry} (8.4,-1.65);
+\draw[msg] (4.2,-2.3) -- node[above, font=\tiny]{send reset link} (12.6,-2.3);
+\draw[ret] (4.2,-2.95) -- node[above, font=\tiny]{200 generic response} (0,-2.95);
+\draw[msg] (0,-3.65) -- node[above, font=\tiny]{\texttt{POST /reset-password} (token)} (4.2,-3.65);
+\draw[msg] (4.2,-4.35) -- node[above, font=\tiny]{update \texttt{bcrypt} hash, clear token} (8.4,-4.35);
+\end{tikzpicture}
+\caption{Sequence Diagram --- Password Reset Flow}
+\label{fig:seq_reset}
+\end{figure}
+
+\subsection{Administrator Role Update and Artifact Reload}
+
+\begin{figure}[!htb]
+\centering
+\begin{tikzpicture}[
+    scale=0.84, transform shape,
+    part/.style={rectangle, rounded corners=3pt, draw=helixNavy, thick, fill=helixAmberSoft, font=\scriptsize\bfseries, minimum width=2.4cm, minimum height=0.65cm},
+    msg/.style={-{Stealth[length=2mm]}, draw=helixNavy, semithick},
+    ret/.style={-{Stealth[length=2mm]}, draw=helixSlate, semithick, dashed}
+]
+\node[part] (adm) at (0,0) {Admin UI};
+\node[part] (api) at (4.2,0) {Admin API};
+\node[part] (svc) at (8.4,0) {ModelService};
+\node[part] (db) at (12.6,0) {Users / Audit DB};
+
+\foreach \x in {0, 4.2, 8.4, 12.6} {
+    \draw[helixSlate, dotted, thick] (\x, -0.35) -- (\x, -4.6);
+}
+
+\draw[msg] (0,-1.0) -- node[above, font=\tiny]{\texttt{PATCH /api/admin/users/:id}} (4.2,-1.0);
+\draw[msg] (4.2,-1.7) -- node[above, font=\tiny]{update role/status + write audit} (12.6,-1.7);
+\draw[ret] (4.2,-2.35) -- node[above, font=\tiny]{200 updated user} (0,-2.35);
+\draw[msg] (0,-3.05) -- node[above, font=\tiny]{\texttt{POST /api/admin/model/reload}} (4.2,-3.05);
+\draw[msg] (4.2,-3.7) -- node[above, font=\tiny]{\texttt{reload()} under RLock} (8.4,-3.7);
+\draw[ret] (8.4,-4.2) -- node[above, font=\tiny]{status dict (\texttt{ready: true})} (4.2,-4.2);
+\end{tikzpicture}
+\caption{Sequence Diagram --- Administrator RBAC and Artifact Reload}
+\label{fig:seq_admin}
+\end{figure}
+\FloatBarrier
+
+\section{State Transition Diagram}
+
+Figure~\ref{fig:state_job} models the lifecycle of a protein prediction job from submission to archival or deletion.
+
+\begin{figure}[!htb]
+\centering
+\begin{tikzpicture}[
+    scale=0.80, transform shape,
+    st/.style={rectangle, rounded corners=8pt, draw=helixTeal, thick, fill=helixTealSoft!50, font=\scriptsize\bfseries, minimum width=2.45cm, minimum height=0.82cm, align=center},
+    err/.style={rectangle, rounded corners=8pt, draw=red!70!black, thick, fill=red!8, font=\scriptsize\bfseries, minimum width=2.45cm, minimum height=0.82cm, align=center},
+    warn/.style={rectangle, rounded corners=8pt, draw=helixAmber, thick, fill=helixAmberSoft, font=\scriptsize\bfseries, minimum width=2.45cm, minimum height=0.82cm, align=center},
+    arr/.style={-{Stealth[length=2mm]}, draw=helixNavy, semithick}
+]
+\node[circle, fill=helixNavy, minimum size=0.35cm] (start) at (-6.4, 0) {};
+\node[st] (val) at (-3.9, 0) {Submitted /\\Validating};
+\node[err] (rej) at (-3.9, -2.0) {Rejected\\(400 Bad Input)};
+\node[st] (inf) at (-0.2, 0) {Running\\Inference};
+\node[warn] (fb) at (-0.2, -2.0) {Completed\\(Fallback)};
+\node[st] (comp) at (3.6, 0) {Completed\\(Model / V4)};
+\node[st] (exp) at (7.8, 0) {Exported /\\Archived};
+\node[circle, draw=helixNavy, thick, fill=white, minimum size=0.45cm] (end) at (7.8, -2.0) {};
+\node[circle, fill=helixNavy, minimum size=0.22cm] at (7.8, -2.0) {};
+
+\draw[arr] (start) -- (val);
+\draw[arr] (val) -- node[right, font=\tiny]{invalid FASTA} (rej);
+\draw[arr] (val) -- node[above, font=\tiny]{valid} (inf);
+\draw[arr] (inf) -- node[right, font=\tiny]{PyTorch/ESM fail} (fb);
+\draw[arr] (inf) -- node[above, font=\tiny]{success} (comp);
+\draw[arr] (comp) -- node[above, font=\tiny]{CSV/TSV/JSON} (exp);
+\draw[arr] (comp) |- node[near start, right, font=\tiny]{delete} (end);
+\draw[arr] (fb) -- (end);
+\end{tikzpicture}
+\caption{State Transition Diagram --- Prediction Job Lifecycle}
+\label{fig:state_job}
+\end{figure}
+\FloatBarrier
+
+\section{Data Flow Diagrams}
+
+\subsection{Level 1 DFD --- System Level}
+
+\begin{figure}[!htb]
+\centering
+\begin{tikzpicture}[
+    scale=0.82, transform shape,
+    ent/.style={rectangle, draw=helixNavy, thick, fill=helixBg, minimum width=2.5cm, minimum height=0.85cm, font=\scriptsize\bfseries, align=center},
+    proc/.style={circle, draw=helixTeal, thick, fill=helixTealSoft!60, minimum size=1.85cm, font=\scriptsize\bfseries, align=center},
+    store/.style={rectangle, draw=helixBlue, thick, fill=white, minimum width=2.8cm, minimum height=0.65cm, font=\tiny\bfseries, align=center},
+    arr/.style={-{Stealth[length=2mm]}, draw=helixNavy, semithick}
+]
+\node[ent] (user) at (-6.0, 0) {Researcher /\\Admin};
+\node[proc] (p1) at (-2.2, 2.2) {1.0\\Auth \&\\RBAC};
+\node[proc] (p2) at (-2.2, -0.4) {2.0\\FASTA\\Predict};
+\node[proc] (p3) at (2.2, -0.4) {3.0\\GO Resolve\\\& Export};
+\node[proc] (p4) at (2.2, 2.2) {4.0\\Evaluation\\\& Admin};
+
+\node[store] (d1) at (6.2, 2.2) {D1: Users \& Audit};
+\node[store] (d2) at (6.2, -0.4) {D2: Sequences \& Jobs};
+\node[store] (d3) at (-2.2, -2.9) {D3: V4 Artifacts / ESM-2};
+\node[store] (d4) at (2.2, -2.9) {D4: GO Metadata / Report};
+
+\draw[arr] (user.north) |- (p1.west);
+\draw[arr] (user.east) -- (p2.west);
+\draw[arr] (p1.north) -- (-2.2, 3.6) -| (d1.north);
+\draw[arr] (p4.east) -- (d1.west);
+\draw[arr] (p2.east) -- (p3.west);
+\draw[arr] (d3.north) -- (p2.south);
+\draw[arr] (d4.north) -- (p3.south);
+\draw[arr] (d4.south) -- (2.2, -3.5) -- (4.2, -3.5) -- (4.2, 1.3) -- (p4.south east);
+\draw[arr] (p3.east) -- (d2.west);
+\draw[arr] (p3.north) -- node[right, font=\tiny]{history} (p4.south);
+\end{tikzpicture}
+\caption{Data Flow Diagram --- Level 1 System Level}
+\label{fig:dfd1}
+\end{figure}
+
+\subsection{Level 2 DFD --- Prediction Subsystem (Process 2.0)}
+
+\begin{figure}[!htb]
+\centering
+\begin{tikzpicture}[
+    scale=0.80, transform shape,
+    proc/.style={rectangle, rounded corners=6pt, draw=helixTeal, thick, fill=helixTealSoft!50, minimum width=2.4cm, minimum height=0.85cm, font=\scriptsize\bfseries, align=center},
+    store/.style={rectangle, draw=helixBlue, thick, fill=white, minimum width=2.6cm, minimum height=0.6cm, font=\tiny, align=center},
+    arr/.style={-{Stealth[length=2mm]}, draw=helixNavy, semithick}
+]
+\node[proc] (s1) at (-6.0, 0) {2.1 Parse\\\& Hash};
+\node[proc] (s2) at (-2.0, 0) {2.2 Lookup /\\3-mer Match};
+\node[proc] (s3) at (2.0, 0) {2.3 ESM-2\\Embed + MLP};
+\node[proc] (s4) at (6.0, 0) {2.4 Merge \&\\Threshold};
+
+\node[store] (st1) at (-2.0, -1.8) {\texttt{preview.tsv} / Index};
+\node[store] (st2) at (2.0, -1.8) {\texttt{v2\_esm\_head.pth}};
+\node[store] (st3) at (6.0, -1.8) {\texttt{go\_terms.json}};
+
+\draw[arr] (s1.east) -- node[above, font=\tiny]{\texttt{clean\_seq}} (s2.west);
+\draw[arr] (s2.east) -- node[above, font=\tiny]{scores} (s3.west);
+\draw[arr] (s3.east) -- node[above, font=\tiny]{probs} (s4.west);
+\draw[arr] (st1.north) -- (s2.south);
+\draw[arr] (st2.north) -- (s3.south);
+\draw[arr] (st3.north) -- (s4.south);
+\end{tikzpicture}
+\caption{Data Flow Diagram --- Level 2 Prediction Pipeline}
+\label{fig:dfd2}
+\end{figure}
+\FloatBarrier
+
+\section{Entity-Relationship Diagram}
+
+Figure~\ref{fig:er} depicts the normalized 6-table relational schema implemented in \texttt{cafa v4/app/models.py} (compatible with SQLite and MySQL 8). The modern \texttt{cafa6-backend} edition mirrors this logically across three MongoDB/JSON collections (\texttt{users}, \texttt{protein\_sequences}, and \texttt{predictions} embedding \texttt{go\_terms[]} directly).
+
+\begin{figure}[!htb]
+\centering
+\begin{tikzpicture}[
+    scale=0.80, transform shape,
+    ent/.style={rectangle split, rectangle split parts=2, draw=helixNavy, thick, fill=white, font=\tiny, text width=3.5cm, align=left},
+    hdr/.style={rectangle split part fill={helixTealSoft, white}},
+    arr/.style={-{Stealth[length=2mm]}, draw=helixNavy, semithick}
+]
+\node[ent, hdr] (users) at (-5.2, 2.2) {
+    \textbf{users}
+    \nodepart{second}
+    \underline{PK} \texttt{id: INT}\\
+    \texttt{full\_name, email (UQ)}\\
+    \texttt{password\_hash, role}\\
+    \texttt{status, created\_at, last\_login\_at}
+};
+\node[ent, hdr] (seq) at (0, 2.2) {
+    \textbf{protein\_sequences}
+    \nodepart{second}
+    \underline{PK} \texttt{id: INT}\\
+    \underline{FK} \texttt{user\_id $\to$ users}\\
+    \texttt{protein\_id, description}\\
+    \texttt{fasta\_string, sequence\_hash}\\
+    \texttt{sequence\_length, iupac\_status}
+};
+\node[ent, hdr] (pred) at (5.2, 2.2) {
+    \textbf{predictions}
+    \nodepart{second}
+    \underline{PK} \texttt{id: INT}\\
+    \underline{FK,UQ} \texttt{sequence\_id $\to$ seq}\\
+    \texttt{model\_version, status}\\
+    \texttt{inference\_mode, similarity}\\
+    \texttt{confidence\_score, execution\_ms}
+};
+\node[ent, hdr] (audit) at (-5.2, -1.6) {
+    \textbf{audit\_logs}
+    \nodepart{second}
+    \underline{PK} \texttt{id: INT}\\
+    \underline{FK} \texttt{user\_id $\to$ users (SET NULL)}\\
+    \texttt{action, entity\_type, entity\_id}\\
+    \texttt{details\_json, ip\_address}
+};
+\node[ent, hdr] (mv) at (0, -1.6) {
+    \textbf{model\_versions}
+    \nodepart{second}
+    \underline{PK} \texttt{id: INT}\\
+    \texttt{version (UQ), artifact\_path}\\
+    \texttt{metrics\_json, active}\\
+    \texttt{created\_at}
+};
+\node[ent, hdr] (terms) at (5.2, -1.6) {
+    \textbf{prediction\_terms}
+    \nodepart{second}
+    \underline{PK} \texttt{id: INT}\\
+    \underline{FK} \texttt{prediction\_id $\to$ pred}\\
+    \texttt{go\_code, function\_name}\\
+    \texttt{category (MF/BP/CC)}\\
+    \texttt{score, rank}
+};
+
+\draw[arr] (users.east) -- node[above, font=\tiny]{1 : N} (seq.west);
+\draw[arr] (seq.east) -- node[above, font=\tiny]{1 : 1} (pred.west);
+\draw[arr] (users.south) -- node[right, font=\tiny]{1 : N} (audit.north);
+\draw[arr] (pred.south) -- node[right, font=\tiny]{1 : N} (terms.north);
+\draw[arr, dashed] (mv.north east) -- node[above, sloped, font=\tiny]{version} (pred.south west);
+\end{tikzpicture}
+\caption{Entity-Relationship Diagram --- Relational Schema (\texttt{cafa v4/app/models.py})}
+\label{fig:er}
+\end{figure}
+\FloatBarrier
+
+\section{Data Dictionary}
+
+\subsection{Table: \texttt{users} (\texttt{cafa v4}) / Collection: \texttt{users} (\texttt{cafa6-backend})}
+\begin{table}[H]
+\centering
+\caption{Data Dictionary --- \texttt{users}}
+\tblsetup
+\begin{tabularx}{\textwidth}{|L{4.1cm}|L{3.2cm}|Y|}
+\hline
+\hdrrow \textbf{Field} & \textbf{Type} & \textbf{Constraints / Description} \\
+\hline
+\texttt{id} / \texttt{\_id} & INT / ObjectId or UUID & Primary key identifier \\
+\hline
+\texttt{full\_name} & VARCHAR(100) / string & User display name (required) \\
+\hline
+\texttt{email} & VARCHAR(150) / string & Unique account email; login identity \\
+\hline
+\texttt{password\_hash} & VARCHAR(255) / bytes & \texttt{scrypt} (\texttt{cafa v4}) or \texttt{bcrypt} (\texttt{cafa6-backend}) hash \\
+\hline
+\texttt{role} & VARCHAR(20) / string & \texttt{researcher} (default) or \texttt{admin} \\
+\hline
+\texttt{status} & BOOLEAN & Active flag (\texttt{cafa v4}) \\
+\hline
+\texttt{password\_updated} & BOOLEAN & Password rotation flag (\texttt{cafa6-backend}) \\
+\hline
+\texttt{reset\_token} / \texttt{expiry} & string / datetime & Timed password-reset token metadata (\texttt{cafa6-backend}) \\
+\hline
+\texttt{created\_at}, \texttt{last\_login\_at} & DATETIME(TZ) & Account audit timestamps \\
+\hline
+\end{tabularx}
+\end{table}
+
+\subsection{Table: \texttt{protein\_sequences}}
+\begin{table}[H]
+\centering
+\caption{Data Dictionary --- \texttt{protein\_sequences}}
+\tblsetup
+\begin{tabularx}{\textwidth}{|L{4.1cm}|L{3.2cm}|Y|}
+\hline
+\hdrrow \textbf{Field} & \textbf{Type} & \textbf{Constraints / Description} \\
+\hline
+\texttt{id} / \texttt{job\_id} & INT / UUID string & Relational PK or cross-collection correlation ID \\
+\hline
+\texttt{user\_id} / \texttt{user\_email} & FK INT / string & Owning user reference (cascade delete in \texttt{cafa v4}) \\
+\hline
+\texttt{protein\_id} / \texttt{sequence\_name} & VARCHAR(120) / string & Normalized protein header or custom label \\
+\hline
+\texttt{description} & VARCHAR(500) & Optional FASTA header description (\texttt{cafa v4}) \\
+\hline
+\texttt{fasta\_string} & TEXT & Cleaned sequence or raw FASTA input \\
+\hline
+\texttt{sequence\_hash} & CHAR(64) & SHA-256 hex digest for exact matching (\texttt{cafa v4}) \\
+\hline
+\texttt{sequence\_length} & INT & Residue count (10--10,000 in \texttt{cafa v4}) \\
+\hline
+\texttt{iupac\_status} & VARCHAR(20) & Validation status (\texttt{Valid}) \\
+\hline
+\texttt{upload\_date} & DATETIME(TZ) & Indexed submission timestamp \\
+\hline
+\end{tabularx}
+\end{table}
+
+\subsection{Table: \texttt{predictions} (and MongoDB Embedded Document)}
+\begin{table}[H]
+\centering
+\caption{Data Dictionary --- \texttt{predictions}}
+\tblsetup
+\begin{tabularx}{\textwidth}{|L{4.1cm}|L{3.2cm}|Y|}
+\hline
+\hdrrow \textbf{Field} & \textbf{Type} & \textbf{Constraints / Description} \\
+\hline
+\texttt{id} / \texttt{job\_id} & INT / UUID string & Prediction primary or correlation key \\
+\hline
+\texttt{sequence\_id} & FK INT (UQ) & 1:1 link to \texttt{protein\_sequences} (\texttt{cafa v4}) \\
+\hline
+\texttt{model\_version} & VARCHAR(20) & Active model identifier (e.g., \texttt{V4}) \\
+\hline
+\texttt{status} & VARCHAR(20) & \texttt{completed} / \texttt{Completed} \\
+\hline
+\texttt{inference\_mode} & VARCHAR(40) & \texttt{esm2\_head}, \texttt{precomputed\_v4}, \texttt{homology\_transfer}, \texttt{composition\_fallback}, \texttt{v4\_exact}, or \texttt{v4\_similarity\_transfer} \\
+\hline
+\texttt{matched\_protein\_id} & VARCHAR(120) & Reference preview/index ID if matched \\
+\hline
+\texttt{confidence\_score} & FLOAT & Top predicted term score \\
+\hline
+\texttt{confidence\_threshold} & FLOAT or \texttt{"per\_ontology"} & Cutoff applied during filtering \\
+\hline
+\texttt{similarity} & FLOAT (nullable) & 1.0 for exact match; 3-mer Jaccard otherwise \\
+\hline
+\texttt{execution\_ms} & INT / FLOAT & End-to-end inference duration in ms \\
+\hline
+\texttt{message} & VARCHAR(500) & Plain-language provenance note shown in UI \\
+\hline
+\texttt{go\_terms} & JSON array & Embedded list in MongoDB (\texttt{go\_id}, \texttt{term\_name}, \texttt{namespace}, \texttt{confidence}) \\
+\hline
+\texttt{ontology\_distribution} & JSON dict & Count and percentage per ontology (\texttt{cafa6-backend}) \\
+\hline
+\end{tabularx}
+\end{table}
+
+\subsection{Table: \texttt{prediction\_terms} (\texttt{cafa v4})}
+\begin{table}[H]
+\centering
+\caption{Data Dictionary --- \texttt{prediction\_terms}}
+\tblsetup
+\begin{tabularx}{\textwidth}{|L{4.1cm}|L{3.2cm}|Y|}
+\hline
+\hdrrow \textbf{Field} & \textbf{Type} & \textbf{Constraints / Description} \\
+\hline
+\texttt{id} & INT & Primary key \\
+\hline
+\texttt{prediction\_id} & FK INT & Parent prediction (indexed, cascade delete) \\
+\hline
+\texttt{go\_code} & VARCHAR(15) & GO ID; unique with \texttt{prediction\_id} (\texttt{uq\_prediction\_go\_code}) \\
+\hline
+\texttt{function\_name} & VARCHAR(180) & Resolved human-readable GO term label \\
+\hline
+\texttt{category} & CHAR(2) & Sub-ontology code: \texttt{MF}, \texttt{BP}, or \texttt{CC} \\
+\hline
+\texttt{score} & FLOAT & Predicted probability score ($0$--$1$); composite index with \texttt{prediction\_id} \\
+\hline
+\texttt{rank} & INT & Descending confidence rank within prediction \\
+\hline
+\end{tabularx}
+\end{table}
+
+\subsection{Table: \texttt{model\_versions} and \texttt{audit\_logs} (\texttt{cafa v4})}
+\begin{table}[H]
+\centering
+\caption{Data Dictionary --- \texttt{model\_versions} and \texttt{audit\_logs}}
+\tblsetup
+\begin{tabularx}{\textwidth}{|L{5.5cm}|L{3.0cm}|Y|}
+\hline
+\hdrrow \textbf{Table.Field} & \textbf{Type} & \textbf{Constraints / Description} \\
+\hline
+\texttt{model\_versions.version} & VARCHAR(20) UQ & \texttt{V2}, \texttt{V3}, or \texttt{V4} \\
+\hline
+\texttt{model\_versions.artifact\_path} & VARCHAR(500) & Path to \texttt{.pt} or \texttt{.joblib} artifact \\
+\hline
+\texttt{model\_versions.metrics\_json} & TEXT & Serialized contents of \texttt{training\_report\_v3/v4.json} \\
+\hline
+\texttt{model\_versions.active} & BOOLEAN & \texttt{True} for \texttt{V4}, \texttt{False} for \texttt{V2}/\texttt{V3} \\
+\hline
+\texttt{audit\_logs.user\_id} & FK INT (NULL) & Acting user (\texttt{ON DELETE SET NULL}) \\
+\hline
+\texttt{audit\_logs.action} & VARCHAR(80) & e.g., \texttt{account.login}, \texttt{prediction.created}, \texttt{admin.model\_reloaded} \\
+\hline
+\texttt{audit\_logs.entity\_type / id} & VARCHAR(50 / 80) & Target entity metadata \\
+\hline
+\texttt{audit\_logs.details\_json} & TEXT & Compact JSON payload of event context \\
+\hline
+\texttt{audit\_logs.ip\_address} & VARCHAR(64) & Client IP captured per request \\
+\hline
+\end{tabularx}
+\end{table}
+
+\subsection{Table: SQLite Lookup Index (\texttt{artifact\_index.sqlite3})}
+\begin{table}[H]
+\centering
+\caption{Data Dictionary --- Optional Full V4 Lookup Index}
+\tblsetup
+\begin{tabularx}{\textwidth}{|L{4.5cm}|L{3.8cm}|Y|}
+\hline
+\hdrrow \textbf{Table} & \textbf{Primary Key} & \textbf{Columns and Purpose} \\
+\hline
+\texttt{artifact\_predictions} & \texttt{(protein\_id, go\_code)} & \texttt{score REAL}; indexed by \texttt{(protein\_id, score DESC)} \\
+\hline
+\texttt{artifact\_sequences} & \texttt{sequence\_hash} & \texttt{protein\_id TEXT}, \texttt{sequence\_length INT} \\
+\hline
+\texttt{artifact\_metadata} & \texttt{key} & \texttt{value TEXT} (\texttt{min\_score}, \texttt{proteins}, \texttt{terms}, \texttt{sequences}, \texttt{built\_at}) \\
+\hline
+\end{tabularx}
+\end{table}
+
+\section{Summary}
+
+This chapter documented HelixScope's architectural, behavioral, structural, and data-layer design, including context, 6-layer architecture, three activity workflows, class structure, three sequence flows, job state transitions, Level~1/2 DFDs, the normalized relational ER diagram, and complete data dictionaries. Chapter~\ref{ch:implementation} covers the concrete implementation, core algorithms, API surface, UI screens, and deployment setup.

@@ -1,0 +1,414 @@
+% ==============================
+% Chapter 5 -- Implementation
+% ==============================
+
+\chapter{Implementation}
+\label{ch:implementation}
+
+\section{Development Environment}
+
+HelixScope targets straightforward cross-platform execution on both Windows workstations (via PowerShell instructions in \texttt{RUN\_INSTRUCTIONS.md} and \texttt{cafa v4/start.ps1}) and Linux hosts. Backend services target Python~3.12 with Flask~3.1.3 in \texttt{cafa6-backend} and Flask~3.1.2 in \texttt{cafa v4}. Neural inference relies on the CPU wheel of PyTorch~2.16.0, Hugging Face Transformers~5.27.1, NumPy~2.5.5, SciPy~1.18.1, scikit-learn~1.10.0, and joblib~1.6.0. The modern frontend runs under Node.js~22~LTS (required by Vite~8) with React~19.2.5, Tailwind CSS~4.2.4, and ESLint~10.2.1. Persistence uses MongoDB Atlas with automatic JSON-file fallback under \texttt{cafa6-backend/db/}, while the reference edition supports SQLite~3 and MySQL~8 alongside the optional WAL-mode \texttt{artifact\_index.sqlite3} lookup cache. Version control uses Git with \texttt{.gitignore} keeping virtual environments, \texttt{node\_modules}, \texttt{.env} files, student-number PDFs, offline DIAMOND hits/installers, and the 168.48~MB \texttt{submission\_v4.tsv.gz} out of commits.
+
+\section{Core Module Implementation}
+
+\subsection{Inference Engine (\texttt{cafa6-backend/model.py} and \texttt{models/model.py})}
+
+The inference code splits lightweight helpers from the heavier Transformer loader so the server still starts cleanly even when PyTorch DLLs or CUDA drivers fail on a student laptop. Inside \texttt{models/model.py}, \texttt{ESMHeadModel} mirrors the training notebook layer for layer:
+\[
+\hat{\mathbf{y}} = \sigma\Big(W_2 \cdot \mathrm{Dropout}_{0.25}\big(\mathrm{GELU}(W_1 \cdot \mathrm{LayerNorm}(\mathbf{e}) + b_1)\big) + b_2\Big)
+\]
+Here $\mathbf{e} \in \mathbb{R}^{1280}$ is the mean-pooled ESM-2 embedding, the hidden layer has width $512$, and the output layer scores $2{,}400$ GO classes (1,200 BP, 700 MF, and 500 CC). When PyTorch cannot be imported, \texttt{CompositionPredictor} steps in with \texttt{numpy\_fallback\_predict()} and tags the response as \texttt{composition\_fallback} so the UI warns the user rather than masquerading heuristics as neural predictions.
+
+Figure~\ref{fig:esm2_arch} traces the full live neural inference path implemented in \texttt{model.py}. \texttt{ESM2Embedder} guards lazy weight loading with a \texttt{threading.Lock}, keeping cold startup fast. Once a prediction arrives (or on startup when \texttt{CAFA6\_PRELOAD=1}), it loads \texttt{facebook/esm2\_t33\_650M\_UR50D} in evaluation mode under \texttt{torch.no\_grad()}, slices off the special \texttt{<cls>} and \texttt{<eos>} tokens, and averages the remaining residue vectors. Meanwhile, \texttt{CAFAPredictor} pulls \texttt{candidate\_terms} and \texttt{term\_aspect} from \texttt{cafa6\_v4\_core\_model.joblib}, aligns the head's \texttt{output\_columns} array (\texttt{int32[2400]}) to exact GO identifiers, caches the 17-protein preview table and corresponding FASTA sequences from \texttt{diamond\_full\_query.fasta}, and resolves term labels through \texttt{go\_terms.json}.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.98\textwidth]{Figures/esm2_head_architecture.png}
+\caption{Live Neural Inference Pipeline from Cleaned FASTA Input through ESM-2 650M Mean-Pooling and \texttt{ESMHeadModel} to Per-Ontology GO Filtering}
+\label{fig:esm2_arch}
+\end{figure}
+\FloatBarrier
+
+\subsection{Backend API and Offline Persistence (\texttt{cafa6-backend/app.py})}
+
+A single Flask application (\texttt{app.py}, 1,135 lines) wires together CORS, JWT authentication, email recovery, GO resolution, prediction storage, evaluation stats, and admin endpoints. CORS explicitly allows local Vite development ports (5173--5175) plus any hosts supplied through \texttt{FRONTEND\_URL} or \texttt{CORS\_ORIGINS}. Access tokens default to a 12-hour expiry instead of Flask-JWT-Extended's 15-minute default so researchers are not kicked out mid-session. Password reset tokens rely on \texttt{itsdangerous.URLSafeTimedSerializer} with a 30-minute window (\texttt{max\_age=1800}).
+
+Connecting to MongoDB Atlas frequently trips over IP allow-listing on new demo laptops, so startup catches connection errors and switches to an inline \texttt{MockCollection} adapter writing \texttt{users.json}, \texttt{protein\_sequences.json}, and \texttt{predictions.json} under \texttt{cafa6-backend/db/}. That fallback mimics \texttt{find\_one}, \texttt{find}, \texttt{insert\_one}, \texttt{update\_one}, \texttt{delete\_one}, and \texttt{count\_documents} while normalizing \texttt{bytes}, \texttt{datetime}, and \texttt{ObjectId} values to JSON-safe types. At launch, \texttt{app.run()} explicitly sets \texttt{use\_reloader=False}; otherwise Werkzeug's development reloader would fork a second worker and load the 2.5~GB ESM-2 model into RAM twice.
+
+\subsection{Strict FASTA Validation (\texttt{cafa v4/app/services/fasta.py})}
+
+Server-side input checks are strictest inside the reference edition's \texttt{parse\_fasta()} routine. It normalizes CRLF/CR line endings, rejects empty payloads or sequence lines appearing before a \texttt{>} header, sanitizes protein IDs with \verb@[^A-Za-z0-9_.|:-]+@ capped at 120 characters, limits batches to 25 records and lengths to 10--10,000 residues, strips a single trailing stop symbol (\texttt{*}), validates every character against the 26-letter IUPAC protein alphabet (\texttt{ACDEFGHIKLMNPQRSTVWY\allowbreak BXZJUO}), and exposes a SHA-256 hex digest through \texttt{FastaRecord.sequence\_hash}. Any violation raises \texttt{FastaValidationError}, translated into an HTTP~400 message naming the offending characters or line number.
+
+\subsection{Reference Artifact Service (\texttt{model\_service.py})}
+
+In \texttt{cafa v4}, \texttt{ModelService} manages V2, V3, and V4 catalog metadata without loading unused weight files into memory. Reloading artifacts runs under a re-entrant lock (\texttt{threading.RLock}) so concurrent reads do not observe half-cleared caches. For predictions, it checks \texttt{artifact\_index.sqlite3} first, then the in-memory preview dictionary, and falls back to 3-mer Jaccard similarity transfer scaled by $\text{sim}^{0.35}$. When an administrator invokes \texttt{build-artifact-index}, the service streams \texttt{submission\_v4.tsv.gz} into a temporary \texttt{.building.sqlite3} database using SQLite WAL mode and batched commits before swapping it into place atomically with \texttt{os.replace()}.
+
+\section{Algorithm Implementation}
+
+The five algorithms below capture the core computational routines inside HelixScope, transcribed directly from the Python modules.
+
+\subsection{Algorithm 1: Mean-Pooled ESM-2 Embedding Extraction}
+\begin{algorithm}[H]
+\caption{Mean-Pooled ESM-2 Residue Embedding Extraction (\texttt{ESM2Embedder.embed})}
+\begin{algorithmic}[1]
+\Require Cleaned uppercase amino-acid sequence $S$, max length $L_{\max} = 1022$
+\Ensure Float32 embedding vector $\mathbf{e} \in \mathbb{R}^{1280}$ or \texttt{None}
+\State Acquire mutex; if model not yet attempted, load \texttt{AutoTokenizer} and \texttt{EsmModel} in \texttt{eval()} mode
+\If{model is \texttt{None}} \Return \texttt{None} \EndIf
+\State $S' \gets S[1 : \min(|S|, L_{\max})]$
+\State Disable gradient tracking (\texttt{torch.no\_grad()})
+\State $T \gets \text{Tokenizer}(S', \text{add\_special\_tokens}=\text{True})$
+\State $H \gets \text{EsmModel}(T).\text{last\_hidden\_state}[0]$ \Comment{shape $(|S'|+2, 1280)$}
+\State $R \gets H[1 : -1]$ \Comment{drop \texttt{<cls>} and \texttt{<eos>} tokens}
+\If{$R$ is empty} $R \gets H$ \EndIf
+\State \Return $\text{mean}(R, \text{dim}=0)$ as float32 NumPy array
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Algorithm 2: Hybrid Multi-Source GO Prediction and Thresholding}
+\begin{algorithm}[H]
+\caption{Hybrid GO Function Prediction (\texttt{CAFAPredictor.predict\_with\_info})}
+\begin{algorithmic}[1]
+\Require FASTA string $F$, name $N$, optional threshold $\tau$, cap $M = 500$
+\Ensure Ranked term list \texttt{terms}, provenance dictionary \texttt{info}
+\State $(\text{pid}, S) \gets \text{\_parse\_fasta}(F, N)$; initialize map $\text{scores} \gets \{\}$, $\text{sources} \gets []$
+\State Check \text{pid}, $N$, and $\text{SHA256}(S)$ in \texttt{preview\_predictions}
+\If{exact match $m$ found}
+    \State For each $(g, s)$ in \texttt{preview\_predictions}[$m$]: $\text{scores}[g] \gets \max(\text{scores}[g], s)$
+    \State Append \texttt{"precomputed\_v4"} to \texttt{sources}; set $\text{similarity} \gets 1.0$
+\Else
+    \State $(m, \text{sim}) \gets \text{\_nearest\_preview}(S)$
+    \If{$m \neq \text{None}$ and $\text{sim} \ge 0.30$}
+        \State For each $(g, s)$ in \texttt{preview\_predictions}[$m$]: $\text{scores}[g] \gets \max(\text{scores}[g], s \cdot \sqrt{\text{sim}})$
+        \State Append \texttt{"homology\_transfer"} to \texttt{sources}
+    \EndIf
+\EndIf
+\State $\mathbf{p} \gets \text{\_run\_head}(S)$ \Comment{Algorithm 1 $\to$ \texttt{ESMHeadModel}}
+\If{$\mathbf{p} \neq \text{None}$}
+    \State For each $(g, p)$ in $\text{zip}(\text{head\_go\_terms}, \mathbf{p})$: $\text{scores}[g] \gets \max(\text{scores}[g], p)$
+    \State Append \texttt{"esm2\_head"} to \texttt{sources}
+\EndIf
+\If{\texttt{sources} is empty} \Return \texttt{numpy\_fallback\_predict}($F$), \texttt{"composition\_fallback"} \EndIf
+\State Filter out \texttt{EXCLUDED\_GO\_IDS}; keep $(g, c)$ with $c \ge \tau_{\text{aspect}(g)}$ (MF $0.30$, BP $0.23$, CC $0.31$ if $\tau$ is \texttt{None})
+\State Sort descending by confidence; truncate to top $M$ terms; set \texttt{inference\_mode} $\gets$ join(\texttt{sources}, \texttt{"+"})
+\State \Return \texttt{terms}, \texttt{info}
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Algorithm 3: 3-mer Jaccard Homology Transfer}
+\begin{algorithm}[H]
+\caption{3-mer Jaccard Nearest-Neighbor Search (\texttt{\_nearest\_preview})}
+\begin{algorithmic}[1]
+\Require Cleaned query sequence $S$, precomputed 3-mer sets $\{K_p\}_{p \in P}$
+\Ensure Best matching protein ID $p^*$ and similarity $\text{sim}^* \in [0, 1]$
+\State $Q \gets \{S[i : i+3] \mid 0 \le i \le |S| - 3\}$
+\If{$Q = \emptyset$ or $P = \emptyset$} \Return (\texttt{None}, $0.0$) \EndIf
+\State $p^* \gets \text{None}$; $\text{sim}^* \gets 0.0$
+\ForAll{$p \in P$}
+    \State $u \gets |Q \cup K_p|$
+    \State $j \gets |Q \cap K_p| / u$ if $u > 0$ else $0.0$
+    \If{$j > \text{sim}^*$} $p^* \gets p$; $\text{sim}^* \gets j$ \EndIf
+\EndFor
+\State \Return $(p^*, \text{sim}^*)$
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Algorithm 4: Strict FASTA Parsing and IUPAC Validation}
+\begin{algorithm}[H]
+\caption{Strict Multi-Record FASTA Validation (\texttt{cafa v4/app/services/fasta.py})}
+\begin{algorithmic}[1]
+\Require Raw text $T$, max records $R_{\max} = 25$, max length $L_{\max} = 10{,}000$
+\Ensure List of validated \texttt{FastaRecord} objects or \texttt{FastaValidationError}
+\State Normalize line endings to LF; reject empty input
+\State Split into records on lines beginning with \texttt{>}; reject empty headers or data before first header
+\State Sanitize header IDs to 120 chars; reject if record count $> R_{\max}$
+\ForAll{record $(id, desc, lines)$}
+    \State Concatenate lines, uppercase, strip single trailing \texttt{*}
+    \State Check invalid chars $= \text{set}(seq) \setminus \text{IUPAC}_{26}$; raise error if non-empty
+    \State Reject if $|seq| < 10$ or $|seq| > L_{\max}$
+    \State Append \texttt{FastaRecord}$(id, desc, seq)$ (exposing \texttt{SHA256}($seq$))
+\EndFor
+\State \Return parsed records
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Algorithm 5: Streaming Full V4 Submission SQLite Indexing}
+\begin{algorithm}[H]
+\caption{Atomic Streaming Index Builder (\texttt{ModelService.build\_full\_index})}
+\begin{algorithmic}[1]
+\Require Gzipped submission \texttt{submission\_v4.tsv.gz}, \texttt{diamond\_full\_query.fasta}, $\tau_{\min}$
+\Ensure Summary counts (\texttt{proteins}, \texttt{terms}, \texttt{sequences})
+\State Create temporary DB \texttt{artifact\_index.building.sqlite3} with \texttt{WAL} mode
+\State Create tables \texttt{artifact\_predictions}, \texttt{artifact\_sequences}, \texttt{artifact\_metadata}
+\ForAll{line $(p, g, s)$ streamed from gzipped TSV}
+    \If{$s \ge \tau_{\min}$} buffer $(p, g, s)$ and flush with \texttt{executemany} every 25,000 rows \EndIf
+\EndFor
+\ForAll{FASTA record $(p, seq)$ streamed from query FASTA}
+    \State Buffer $(\text{SHA256}(seq), p, |seq|)$; flush via \texttt{INSERT OR IGNORE} every 10,000 rows
+\EndFor
+\State Write metadata row summary, commit, close connection
+\State Atomically replace live index via \texttt{os.replace(temp\_path, index\_path)}
+\end{algorithmic}
+\end{algorithm}
+
+\section{REST API Endpoint Specifications}
+
+Both backends follow RESTful JSON conventions while diverging in authentication style: \texttt{cafa6-backend} uses Bearer JWT headers across 14 endpoints, whereas \texttt{cafa v4} uses session cookies with an \texttt{X-CSRF-Token} header across 24 endpoints.
+
+\subsection{Primary Backend (\texttt{cafa6-backend/app.py} --- 14 Endpoints)}
+\begin{table}[H]
+\centering
+\caption{REST API Endpoints --- \texttt{cafa6-backend/app.py}}
+\tblsetup
+\begin{tabularx}{\textwidth}{|L{1.65cm}|L{6.2cm}|L{2.35cm}|Y|}
+\hline
+\hdrrow \textbf{Method} & \textbf{Route} & \textbf{Auth} & \textbf{Purpose} \\
+\hline
+POST & \texttt{/api/auth/register} & Public & Register researcher (\texttt{bcrypt}, min 8 chars) \\
+\hline
+POST & \texttt{/api/auth/login} & Public & Verify credentials; return 12h JWT \\
+\hline
+POST & \texttt{/api/auth/forgot-password} & Public & Send 30-min reset token (generic reply) \\
+\hline
+GET & \texttt{/api/auth/verify-reset-token} & Public & Validate query \texttt{?token=...} \\
+\hline
+POST & \texttt{/api/auth/reset-password} & Public & Update password and clear reset token \\
+\hline
+PUT & \texttt{/api/auth/update-password} & JWT & Change password for signed-in user \\
+\hline
+POST & \texttt{/api/sequences/submit} & JWT & Run hybrid inference; persist job \\
+\hline
+GET & \texttt{/api/sequences/history} & JWT & User submissions sorted newest-first \\
+\hline
+GET & \texttt{/api/predictions/<job\_id>} & JWT & Owner/admin prediction detail + GO terms \\
+\hline
+GET & \texttt{/api/evaluation/stats} & JWT & V4 validation wFmax + usage counts \\
+\hline
+GET & \texttt{/api/admin/stats} & Admin JWT & Totals, status, model version string \\
+\hline
+GET & \texttt{/api/admin/users} & Admin JWT & List users with submission counts \\
+\hline
+PUT & \texttt{/api/admin/users/<id>/role} & Admin JWT & Set role (\texttt{admin}/\texttt{researcher}/\texttt{user}) \\
+\hline
+DELETE & \texttt{/api/admin/users/<id>} & Admin JWT & Delete user (blocks self-deletion) \\
+\hline
+\end{tabularx}
+\end{table}
+
+\subsection{Reference Backend (\texttt{cafa v4/app/api/*.py} --- 24 Endpoints)}
+\begin{table}[H]
+\centering
+\caption{REST API Endpoints --- \texttt{cafa v4/app/api/}}
+\tblsetup
+\begin{tabularx}{\textwidth}{|L{1.65cm}|L{6.5cm}|L{2.55cm}|Y|}
+\hline
+\hdrrow \textbf{Method} & \textbf{Route} & \textbf{Auth} & \textbf{Purpose} \\
+\hline
+POST & \texttt{/api/auth/register}, \texttt{/login} & Public & Create/authenticate session + CSRF \\
+\hline
+POST & \texttt{/api/auth/logout} & Session & Clear session and write audit event \\
+\hline
+GET & \texttt{/api/auth/me} & Session & Current profile and CSRF token \\
+\hline
+PATCH & \texttt{/api/auth/profile} & Session+CSRF & Update name or rotate password \\
+\hline
+GET & \texttt{/api/health} & Public & DB + V4 artifact readiness probe \\
+\hline
+GET & \texttt{/api/model}, \texttt{/api/model/versions} & Session & Active V4 status and V2--V4 catalog \\
+\hline
+GET & \texttt{/api/evaluation} & Session & V4 evaluation report JSON \\
+\hline
+GET & \texttt{/api/evaluation/export} & Session & Download evaluation JSON or CSV \\
+\hline
+GET & \texttt{/api/dashboard/stats} & Session & User/admin KPIs + latest 5 runs \\
+\hline
+GET & \texttt{/artifacts/model\_comparison\_v4.png} & Session & Serve comparison PNG chart \\
+\hline
+POST & \texttt{/api/predictions} & Session+CSRF & Paste or upload FASTA batch \\
+\hline
+GET & \texttt{/api/predictions} & Session & Paginated search/aspect/score filter \\
+\hline
+GET & \texttt{/api/predictions/<id>} & Session & Authorized prediction detail \\
+\hline
+DELETE & \texttt{/api/predictions/<id>} & Session+CSRF & Delete sequence + cascade terms \\
+\hline
+GET & \texttt{/api/predictions/<id>/export} & Session & Export CAFA TSV or JSON \\
+\hline
+GET & \texttt{/api/admin/system}, \texttt{/models}, \texttt{/users} & Admin & Metrics, catalog, user list \\
+\hline
+PATCH & \texttt{/api/admin/users/<id>} & Admin+CSRF & Toggle role or active status \\
+\hline
+GET & \texttt{/api/admin/audit} & Admin & Latest 10--200 audit log entries \\
+\hline
+POST & \texttt{/api/admin/model/reload}, \texttt{/index} & Admin+CSRF & Reload artifacts / build SQLite index \\
+\hline
+\end{tabularx}
+\end{table}
+
+\section{External APIs, Models, and SDKs}
+
+\begin{table}[H]
+\centering
+\caption{External Models, Libraries, and Integration Points}
+\tblsetup
+\begin{tabularx}{\textwidth}{|L{5.5cm}|L{2.3cm}|Y|}
+\hline
+\hdrrow \textbf{Dependency / Model} & \textbf{Version} & \textbf{Integration Role} \\
+\hline
+\texttt{facebook/esm2\_t33\_650M\_UR50D} & 650M params & Pretrained protein encoder via Hugging Face Hub ($\approx 2.5$~GB) \\
+\hline
+\texttt{cafa6\_v2\_esm\_head.pth} & 7.3 MB & Trained 2,400-term PyTorch MLP classification head \\
+\hline
+\texttt{cafa6\_v4\_core\_model.joblib} & 854 KB & \texttt{candidate\_terms} (40,122), \texttt{term\_aspect}, co-occurrence graph \\
+\hline
+MongoDB Atlas / PyMongo & 4.20.3 & Cloud document storage (optional; local JSON fallback) \\
+\hline
+Flask-Mail / SMTP & 0.10.0 & Outbound password-reset emails (port 587 TLS default) \\
+\hline
+Recharts / Tailwind CSS & 3.8.1 / 4.2.4 & Interactive React bar charts and design system \\
+\hline
+\end{tabularx}
+\end{table}
+
+\section{User Interface Implementation}
+
+\subsection{UI Design System}
+
+Both editions share the HelixScope visual identity configured in \texttt{cafa6-frontend/tailwind.config.js} and \texttt{src/index.css}. A deep navy sidebar (\texttt{\#0A1F2E}) anchors primary navigation against a soft mist canvas (\texttt{\#EFF4F4}) and white cards with 24-pixel corners. Color carries functional meaning throughout: clinical teal (\texttt{\#0E8B7C}) and mint (\texttt{\#2DD4BF} / \texttt{\#5EEAD4}) represent primary actions and Molecular Function, amber (\texttt{\#D99A3D}) marks Biological Process and heuristic/caveat warnings, and slate blue (\texttt{\#2F6FDB}) denotes Cellular Component and clickable GO identifiers. Headings use \textit{Source Serif~4}, UI labels use \textit{Inter}, and sequence identifiers, GO IDs, and quantitative metrics render in \textit{JetBrains Mono} so tabular digits align cleanly.
+
+\subsection{Screen-wise Interface Walkthrough}
+
+Figures~\ref{fig:ui_login}--\ref{fig:ui_admin} present rendered views of the six primary HelixScope screens generated directly from the implemented Tailwind design tokens, layout geometry, and bundled CAFA-6 data (\texttt{A0A0C5B5G6} preview scores, \texttt{P00519} ABL1 FASTA example, and \texttt{training\_report\_v4.json}). Because full Node dependencies (\texttt{node\_modules}) were not installed in the constrained 1.8~GB-free audit environment, these figures are static HTML/CSS renders faithfully reproducing the React components rather than live server captures; placeholder rows in the Admin panel are explicitly marked.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.92\textwidth]{Figures/ui_login.png}
+\caption{HelixScope UI Rendering --- Split-Screen Authentication Page (\texttt{AuthSplitLayout.jsx} and \texttt{Login.jsx})}
+\label{fig:ui_login}
+\end{figure}
+
+The split-screen authentication screen (Figure~\ref{fig:ui_login}) introduces the three GO ontologies, IUPAC input validation, and JWT security on a dark gradient brand panel while keeping the sign-in and account-creation segmented switch centered on the right. Related recovery views (\texttt{ForgotPassword}, \texttt{ResetPassword}, and \texttt{UpdatePassword}) reuse the same layout shell so users stay oriented during token validation and password changes.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.92\textwidth]{Figures/ui_overview.png}
+\caption{HelixScope UI Rendering --- Researcher Overview Workspace (\texttt{Overview.jsx})}
+\label{fig:ui_overview}
+\end{figure}
+
+Once authenticated, \texttt{Overview.jsx} (Figure~\ref{fig:ui_overview}) surfaces a concise workspace summary: hero CTA, dynamic stat cards populated from history and evaluation responses, a three-step workflow strip guiding new users from FASTA input to export, and the five latest submissions.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.92\textwidth]{Figures/ui_submit.png}
+\caption{HelixScope UI Rendering --- Sequence Submission with ABL1 Example Loaded (\texttt{SequenceSubmission.jsx})}
+\label{fig:ui_submit}
+\end{figure}
+
+The sequence submission page (Figure~\ref{fig:ui_submit}) pairs an optional sequence label with a resizable monospace FASTA box, live validation messages highlighted in green or rose, and a one-click \textit{Load Example} button pre-filling human ABL1 tyrosine-protein kinase (\texttt{sp|P00519|ABL1\_HUMAN}).
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.92\textwidth]{Figures/ui_results_dashboard.png}
+\caption{HelixScope UI Rendering --- Prediction Results Dashboard Using Real \texttt{A0A0C5B5G6} Preview Data (\texttt{ResultsDashboard.jsx})}
+\label{fig:ui_results_dashboard}
+\end{figure}
+
+Figure~\ref{fig:ui_results_dashboard} shows the centerpiece Results Dashboard populated with the actual 117 non-root GO terms for \texttt{A0A0C5B5G6} from \texttt{submission\_v4\_preview.tsv}. Wrapped in a React \texttt{ErrorBoundary}, it displays the \texttt{inference\_mode} provenance note, an SVG ring summarizing average confidence ($87.9\%$), a top-predicted bar chart, MF/BP/CC count and share bars (explicitly reminding readers that BP naturally holds more GO terms), live keyword search, aspect filter chips, and CSV export.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.92\textwidth]{Figures/ui_evaluation.png}
+\caption{HelixScope UI Rendering --- Model Evaluation Screen Backed by \texttt{training\_report\_v4.json} (\texttt{Evaluation.jsx})}
+\label{fig:ui_evaluation}
+\end{figure}
+
+The Model Evaluation screen (Figure~\ref{fig:ui_evaluation}) reads directly from \texttt{training\_report\_v4.json}, distinguishing headline grouped-holdout wFmax ($0.494$) from operational usage counts and plotting MF, BP, and CC side by side across V2, raw V3, export-equivalent V3, and V4.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.92\textwidth]{Figures/ui_admin.png}
+\caption{HelixScope UI Rendering --- RBAC Administration Dashboard with Placeholder Schema Rows (\texttt{AdminPanel.jsx})}
+\label{fig:ui_admin}
+\end{figure}
+\FloatBarrier
+
+Finally, Figure~\ref{fig:ui_admin} illustrates \texttt{AdminPanel.jsx}, restricted to accounts with \texttt{role === 'admin'}. Administrators review KPI totals, inspect registered accounts and per-user submission counts, switch roles via an inline dropdown or modal, and remove non-self accounts through a confirmation dialog.
+
+\subsection{Navigation Flow Diagram}
+
+Figure~\ref{fig:nav_flow} maps the client-side route transitions defined in \texttt{cafa6-frontend/src/App.jsx}.
+
+\begin{figure}[!htb]
+\centering
+\begin{tikzpicture}[
+    scale=0.84, transform shape,
+    pub/.style={rectangle, rounded corners=5pt, draw=helixSlate, thick, fill=white, font=\scriptsize, minimum width=2.5cm, minimum height=0.65cm, align=center},
+    priv/.style={rectangle, rounded corners=5pt, draw=helixTeal, thick, fill=helixTealSoft!55, font=\scriptsize\bfseries, minimum width=2.6cm, minimum height=0.65cm, align=center},
+    adm/.style={rectangle, rounded corners=5pt, draw=helixAmber, thick, fill=helixAmberSoft, font=\scriptsize\bfseries, minimum width=2.5cm, minimum height=0.65cm, align=center},
+    arr/.style={-{Stealth[length=2mm]}, draw=helixNavy, semithick}
+]
+\node[pub] (login) at (-5.8, 1.8) {\texttt{/login}};
+\node[pub] (reg) at (-5.8, 0.5) {\texttt{/register}};
+\node[pub] (forgot) at (-5.8, -0.8) {\texttt{/forgot-password}};
+\node[pub] (reset) at (-5.8, -2.1) {\texttt{/reset-password}};
+
+\node[priv] (ov) at (-1.0, 2.2) {\texttt{/overview}};
+\node[priv] (sub) at (-1.0, 0.8) {\texttt{/submit} (default \texttt{/})};
+\node[priv] (eval) at (-1.0, -0.6) {\texttt{/evaluation}};
+\node[priv] (upd) at (-1.0, -2.0) {\texttt{/update-password}};
+
+\node[priv] (dash) at (3.6, 0.8) {\texttt{/dashboard?jobId=...}};
+\node[priv] (hist) at (3.6, -0.6) {\texttt{/history}};
+\node[adm] (admin) at (3.6, -2.0) {\texttt{/admin}\\(admin only)};
+
+% Public -> protected routes routed cleanly above/around center column
+\draw[arr] (login.north) -- (-5.8, 3.0) -| (dash.north);
+\draw[arr] (reg.west) -- (-7.5, 0.5) -- (-7.5, 3.25) -| (dash.120);
+\draw[arr] (login.south west) -- (-7.3, 1.48) -- (-7.3, -0.8) -- (forgot.west);
+\draw[arr] (forgot.south) -- (reset.north);
+\draw[arr] (login.east) -- (-3.7, 1.8) -- (-3.7, -2.0) -- (upd.west);
+\node[font=\tiny, text=helixSlate, fill=white, inner sep=1pt, align=center] at (-3.7, -1.0) {pw\\update};
+
+% Workspace transitions
+\draw[arr] (sub.east) -- node[above, font=\tiny]{submit} (dash.west);
+\draw[arr] (hist.north) -- (dash.south);
+\draw[arr] (ov.south) -- (sub.north);
+\draw[arr] (ov.west) -- (-3.2, 2.2) -- (-3.2, -0.6) -- (eval.west);
+\end{tikzpicture}
+\caption{Web GUI Navigation Flow (\texttt{cafa6-frontend/src/App.jsx})}
+\label{fig:nav_flow}
+\end{figure}
+\FloatBarrier
+
+\section{Deployment Details}
+
+Table~\ref{tab:deployment} summarizes runtime requirements and startup configuration documented in \texttt{RUN\_INSTRUCTIONS.md} and \texttt{cafa v4/start.ps1}.
+
+\begin{table}[H]
+\centering
+\caption{Deployment Architecture and Environment Requirements}
+\label{tab:deployment}
+\tblsetup
+\begin{tabularx}{\textwidth}{|L{4.0cm}|Y|}
+\hline
+\hdrrow \textbf{Component} & \textbf{Configuration / Specification} \\
+\hline
+Python / Node Runtime & Python~3.12 virtual environment; Node.js~22~LTS for Vite~8 \\
+\hline
+Disk Footprint & $\approx 4$~GB free recommended (231~MB repo + $\approx 2.5$~GB ESM-2 Hugging Face cache + packages) \\
+\hline
+Backend Server & \texttt{cafa6-backend/app.py} on \texttt{127.0.0.1:5000} (serve behind Gunicorn/Waitress in production) \\
+\hline
+Frontend Server & \texttt{npm run dev} on \texttt{localhost:5173}; \texttt{npm run build} outputs static \texttt{dist/} \\
+\hline
+Key Env Vars (\texttt{.env}) & \texttt{MONGO\_URI}, \texttt{JWT\_SECRET\_KEY}, \texttt{JWT\_EXPIRES\_HOURS}, \texttt{FRONTEND\_URL}, \texttt{CORS\_ORIGINS}, \texttt{ADMIN\_EMAIL}, \texttt{CAFA6\_PRELOAD}, \texttt{MAIL\_*} \\
+\hline
+Reference Launcher & \texttt{cafa v4/start.ps1} (creates \texttt{.venv}, installs deps, copies \texttt{.env}, launches \texttt{run.py}) \\
+\hline
+\end{tabularx}
+\end{table}
+
+\section{Chapter Summary}
+
+Chapter~5 walked through HelixScope's concrete implementation: the ESM-2 mean-pooling and MLP head pipeline, MongoDB-to-JSON persistence fallback, strict IUPAC FASTA validation, WAL-mode SQLite indexing, all five algorithms, every REST endpoint across both backends (14 and 24 routes), external models and libraries, six rendered UI views, client-side routing, and deployment settings. Chapter~\ref{ch:testing} examines test coverage, quantitative offline metrics, static audit findings, and threats to validity.
