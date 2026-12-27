@@ -1,0 +1,242 @@
+{
+  "data_mode": "official Kaggle data",
+  "train_proteins": 82404,
+  "test_proteins": 224309,
+  "candidate_go_terms": 40122,
+  "v1_score": 0.35716416322092975,
+  "v2": {
+    "proxy_wFmax": 0.4411258272672572,
+    "per_aspect": {
+      "F": {
+        "fmax": 0.5066679249202639,
+        "threshold": 0.3,
+        "precision": 0.5157162547111511,
+        "recall": 0.4979316294193268
+      },
+      "P": {
+        "fmax": 0.3170206610989522,
+        "threshold": 0.23,
+        "precision": 0.30928266048431396,
+        "recall": 0.3251557946205139
+      },
+      "C": {
+        "fmax": 0.49968889578255543,
+        "threshold": 0.31,
+        "precision": 0.4705680310726166,
+        "recall": 0.5326517820358276
+      }
+    },
+    "baseline_proxy_wFmax": 0.35716416322092975,
+    "absolute_gain": 0.08396166404632743,
+    "relative_gain_percent": 23.507863523920115,
+    "best_esm_power": 4.0,
+    "selected_weights": {
+      "F": {
+        "kmer": 1.0,
+        "taxon": 0.2,
+        "esm_knn": 1.0,
+        "esm_mlp": 1.0
+      },
+      "P": {
+        "kmer": 1.0,
+        "taxon": 0.2,
+        "esm_knn": 1.5,
+        "esm_mlp": 1.0
+      },
+      "C": {
+        "kmer": 1.0,
+        "taxon": 0.2,
+        "esm_knn": 1.0,
+        "esm_mlp": 1.0
+      }
+    },
+    "head_terms": 2400,
+    "head_device": "cuda",
+    "fit_proteins": 70049,
+    "validation_proteins": 4000
+  },
+  "v3": {
+    "proxy_wFmax": 0.44831749745132415,
+    "per_aspect": {
+      "F": {
+        "fmax": 0.5159119841821209,
+        "threshold": 0.48000000000000004,
+        "precision": 0.5410248637199402,
+        "recall": 0.4930270314216614
+      },
+      "P": {
+        "fmax": 0.3220447774336423,
+        "threshold": 0.4,
+        "precision": 0.3048810362815857,
+        "recall": 0.341256320476532
+      },
+      "C": {
+        "fmax": 0.5069957307382092,
+        "threshold": 0.48000000000000004,
+        "precision": 0.49363309144973755,
+        "recall": 0.5211019515991211
+      }
+    },
+    "v2_proxy_wFmax": 0.4411258272672572,
+    "absolute_gain_over_v2": 0.007191670184066967,
+    "relative_gain_over_v2_percent": 1.6302990529071597,
+    "gain_over_original_v1": 0.0911533342303944,
+    "target": 0.5,
+    "target_reached": false,
+    "shortfall_to_target": 0.051682502548675846,
+    "best_esmc_power": 4.0,
+    "selected_weights": {
+      "F": {
+        "v2": 1.0,
+        "esmc_knn": 0.0,
+        "fusion": 1.5,
+        "prototype": 0.0
+      },
+      "P": {
+        "v2": 1.0,
+        "esmc_knn": 0.0,
+        "fusion": 1.5,
+        "prototype": 0.0
+      },
+      "C": {
+        "v2": 1.0,
+        "esmc_knn": 0.0,
+        "fusion": 1.5,
+        "prototype": 0.0
+      }
+    },
+    "head_terms": 3700,
+    "seeds": [
+      42,
+      2026
+    ]
+  },
+  "v4": {
+    "proxy_wFmax": 0.49420725464602566,
+    "per_aspect": {
+      "F": {
+        "fmax": 0.5635414218434571,
+        "threshold": 0.33,
+        "precision": 0.5373058915138245,
+        "recall": 0.5924705266952515
+      },
+      "P": {
+        "fmax": 0.38801695837487166,
+        "threshold": 0.26,
+        "precision": 0.37205350399017334,
+        "recall": 0.4054116904735565
+      },
+      "C": {
+        "fmax": 0.5310633837197483,
+        "threshold": 0.4,
+        "precision": 0.5138534307479858,
+        "recall": 0.549466073513031
+      }
+    },
+    "v3_raw_proxy_wFmax": 0.44831749745132415,
+    "v3_export_equivalent_wFmax": 0.4503638312683517,
+    "absolute_gain_over_raw_v3": 0.04588975719470151,
+    "absolute_gain_over_propagated_v3": 0.04384342337767394,
+    "relative_gain_over_raw_v3_percent": 10.23599512746744,
+    "target": 0.5,
+    "target_reached": false,
+    "shortfall_to_target": 0.005792745353974338,
+    "best_diamond_params": {
+      "identity_power": 1.0,
+      "coverage_power": 1.0
+    },
+    "selected_weights": {
+      "F": {
+        "v3": 1.0,
+        "diamond": 1.0,
+        "go_graph": 0.25
+      },
+      "P": {
+        "v3": 1.0,
+        "diamond": 2.0,
+        "go_graph": 0.25
+      },
+      "C": {
+        "v3": 1.0,
+        "diamond": 0.5,
+        "go_graph": 0.0
+      }
+    },
+    "graph_terms": 5000
+  },
+  "comparison": [
+    {
+      "Model": "V4 DIAMOND + GO graph",
+      "Mean wFmax": 0.49420725464602566,
+      "MF wFmax": 0.5635414218434571,
+      "BP wFmax": 0.38801695837487166,
+      "CC wFmax": 0.5310633837197483
+    },
+    {
+      "Model": "V3 export-equivalent",
+      "Mean wFmax": 0.4503638312683517,
+      "MF wFmax": 0.5190340852268185,
+      "BP wFmax": 0.32347181340005976,
+      "CC wFmax": 0.5085855951781768
+    },
+    {
+      "Model": "V3 raw reported",
+      "Mean wFmax": 0.44831749745132415,
+      "MF wFmax": 0.5159119841821209,
+      "BP wFmax": 0.3220447774336423,
+      "CC wFmax": 0.5069957307382092
+    },
+    {
+      "Model": "V2 raw",
+      "Mean wFmax": 0.4411258272672572,
+      "MF wFmax": 0.5066679249202639,
+      "BP wFmax": 0.3170206610989522,
+      "CC wFmax": 0.49968889578255543
+    }
+  ],
+  "embedding_coverage": {
+    "esm2_train": 1.0,
+    "esm2_test": 1.0,
+    "esmc_train": 1.0,
+    "esmc_test": 1.0
+  },
+  "components": [
+    {
+      "component": "v3",
+      "nonzero_scores": 40368416
+    },
+    {
+      "component": "diamond",
+      "nonzero_scores": 26115029
+    },
+    {
+      "component": "go_graph",
+      "nonzero_scores": 40375620
+    }
+  ],
+  "submission": {
+    "path": "/kaggle/working/submission_v4.tsv.gz",
+    "rows": 28038106,
+    "proteins_with_predictions": 224309,
+    "expected_test_proteins": 224309,
+    "min_score": 0.024184418842196465,
+    "max_score": 0.9984615445137024,
+    "size_mb": 168.47980308532715,
+    "min_terms_per_protein": 120,
+    "max_terms_per_protein": 300,
+    "preview_path": "/kaggle/working/submission_v4_preview.tsv",
+    "coverage": 1.0,
+    "mode": "official Kaggle data"
+  },
+  "artifacts": {
+    "core_model": "/kaggle/working/cafa6_v4_core_model.joblib",
+    "submission": "/kaggle/working/submission_v4.tsv.gz",
+    "preview": "/kaggle/working/submission_v4_preview.tsv",
+    "comparison_csv": "/kaggle/working/model_comparison_v4.csv",
+    "comparison_png": "/kaggle/working/model_comparison_v4.png",
+    "diamond_cv_hits": "/kaggle/working/diamond_cv_hits.tsv",
+    "diamond_test_hits": "/kaggle/working/diamond_full_hits.tsv"
+  },
+  "claim_rule": "V4 can be claimed better locally only on this identical grouped holdout.",
+  "external_comparison_caveat": "BLAST/DeepGO superiority requires their predictions on these exact validation IDs."
+}

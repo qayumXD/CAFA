@@ -1,0 +1,116 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,400;8..60,500;8..60,600;8..60,700&display=swap');
+@import "tailwindcss";
+@config "../tailwind.config.js";
+
+@theme {
+  --font-serif: "Source Serif 4", Georgia, Cambria, serif;
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  --color-primary: #0E8B7C;
+  --color-accent-cyan: #2DD4BF;
+  --color-success: #0F9F6E;
+  --color-warning: #D99A3D;
+  --color-error: #E11D48;
+}
+
+body {
+  background-color: #EFF4F4;
+  color: #0B2533;
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* HelixScope reusable helpers */
+.helix-card {
+  background-color: #FFFFFF;
+  border: 1px solid #E1E9EA;
+  border-radius: 24px;
+  box-shadow: 0 10px 30px rgba(11, 37, 51, 0.06);
+}
+
+.helix-eyebrow {
+  font-size: 11px;
+  line-height: 1.2;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  font-weight: 600;
+  color: #0F766E;
+}
+
+.helix-eyebrow-dark {
+  font-size: 11px;
+  line-height: 1.2;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  font-weight: 600;
+  color: #5EEAD4;
+}
+
+.helix-hero-gradient {
+  background: radial-gradient(circle at 82% 24%, rgba(20, 130, 128, 0.36) 0%, transparent 52%),
+    linear-gradient(135deg, #071D2A 0%, #0A2F3F 48%, #0E5C5F 100%);
+}
+
+/* Status pills */
+.clinical-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.3rem 0.75rem;
+  border-radius: 9999px;
+  border-width: 1px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: capitalize;
+  line-height: 1;
+}
+
+.clinical-status::before {
+  content: '';
+  width: 0.375rem;
+  height: 0.375rem;
+  border-radius: 9999px;
+  flex-shrink: 0;
+}
+
+.clinical-status-completed {
+  color: #0F9F6E;
+  background-color: #DDF3EE;
+  border-color: #B5E8DD;
+}
+
+.clinical-status-completed::before {
+  background-color: #0F9F6E;
+}
+
+.clinical-status-pending {
+  color: #8A5A0B;
+  background-color: #FEF6E6;
+  border-color: #F2DFB5;
+}
+
+.clinical-status-pending::before {
+  background-color: #D99A3D;
+}
+
+.clinical-status-failed {
+  color: #BE123C;
+  background-color: #FFF1F2;
+  border-color: #FECDD3;
+}
+
+.clinical-status-failed::before {
+  background-color: #E11D48;
+}
+
+.clinical-status-default {
+  color: #5B6F7A;
+  background-color: #F3F7F7;
+  border-color: #E1E9EA;
+}
+
+.clinical-status-default::before {
+  background-color: #5B6F7A;
+}

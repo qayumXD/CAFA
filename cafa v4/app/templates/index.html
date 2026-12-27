@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#071b2b">
+  <title>HelixScope · CAFA-6 Protein Function Predictor</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+</head>
+<body>
+  <div id="toast-region" class="toast-region" aria-live="polite"></div>
+
+  <section id="auth-screen" class="auth-screen">
+    <div class="auth-story">
+      <div class="brand brand-large">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span><strong>HelixScope</strong><small>CAFA-6 predictor</small></span>
+      </div>
+      <div class="story-copy">
+        <span class="eyebrow light">AI-assisted functional annotation</span>
+        <h1>Turn protein sequences into research-ready insight.</h1>
+        <p>Validate FASTA data, explore Gene Ontology predictions, compare model performance, and preserve a reproducible history in one focused workspace.</p>
+        <div class="story-stats">
+          <div><strong>224,309</strong><span>test proteins</span></div>
+          <div><strong>40,122</strong><span>GO candidates</span></div>
+          <div><strong>0.494</strong><span>V4 weighted F-max</span></div>
+        </div>
+      </div>
+      <div class="helix-visual" aria-hidden="true">
+        <span></span><span></span><span></span><span></span><span></span><span></span>
+      </div>
+      <p class="auth-footnote">Final Year Project · COMSATS University Islamabad, Vehari Campus</p>
+    </div>
+
+    <div class="auth-panel">
+      <div class="auth-card">
+        <div class="auth-heading">
+          <span class="eyebrow">Secure research workspace</span>
+          <h2 id="auth-title">Welcome back</h2>
+          <p id="auth-subtitle">Sign in to continue your protein analysis.</p>
+        </div>
+        <div class="auth-tabs" role="tablist">
+          <button class="auth-tab active" data-auth-tab="login" role="tab">Sign in</button>
+          <button class="auth-tab" data-auth-tab="register" role="tab">Create account</button>
+        </div>
+        <form id="login-form" class="auth-form">
+          <label>Email address<input type="email" name="email" autocomplete="email" placeholder="researcher@example.com" required></label>
+          <label>Password<input type="password" name="password" autocomplete="current-password" placeholder="Enter your password" required></label>
+          <label class="check-row"><input type="checkbox" name="remember"><span>Keep me signed in</span></label>
+          <button class="button primary wide" type="submit"><span>Sign in</span><b aria-hidden="true">→</b></button>
+        </form>
+        <form id="register-form" class="auth-form hidden">
+          <label>Full name<input type="text" name="full_name" autocomplete="name" minlength="2" maxlength="100" required></label>
+          <label>Email address<input type="email" name="email" autocomplete="email" required></label>
+          <label>Password<input type="password" name="password" autocomplete="new-password" minlength="10" required><small>10+ characters, one uppercase letter, and one number.</small></label>
+          <button class="button primary wide" type="submit"><span>Create researcher account</span><b aria-hidden="true">→</b></button>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <div id="app-shell" class="app-shell hidden">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span><strong>HelixScope</strong><small>CAFA-6 predictor</small></span>
+      </div>
+      <nav class="main-nav" aria-label="Primary navigation">
+        <button class="nav-item active" data-view="dashboard"><span class="nav-icon">⌂</span><span>Overview</span></button>
+        <button class="nav-item" data-view="predict"><span class="nav-icon">＋</span><span>New prediction</span></button>
+        <button class="nav-item" data-view="history"><span class="nav-icon">◷</span><span>History</span></button>
+        <button class="nav-item" data-view="evaluation"><span class="nav-icon">⌁</span><span>Evaluation</span></button>
+        <button class="nav-item" data-view="profile"><span class="nav-icon">◎</span><span>Profile</span></button>
+        <button class="nav-item admin-only hidden" data-view="admin"><span class="nav-icon">⚙</span><span>Administration</span></button>
+      </nav>
+      <div class="sidebar-status">
+        <span class="status-dot"></span>
+        <div><strong>V4 model</strong><small id="sidebar-model-status">Checking artifacts…</small></div>
+      </div>
+      <button id="logout-button" class="profile-card">
+        <span id="profile-initials" class="avatar">--</span>
+        <span><strong id="profile-name">Researcher</strong><small id="profile-role">Researcher</small></span>
+        <b title="Sign out">↗</b>
+      </button>
+    </aside>
+
+    <main class="main-panel">
+      <header class="topbar">
+        <button id="mobile-menu" class="icon-button mobile-only" aria-label="Open menu">☰</button>
+        <div>
+          <p id="page-kicker" class="page-kicker">Research workspace</p>
+          <h1 id="page-title">Overview</h1>
+        </div>
+        <div class="topbar-actions">
+          <span id="api-health" class="health-pill"><i></i>System online</span>
+          <button class="button primary compact" data-view="predict">New prediction</button>
+        </div>
+      </header>
+      <section id="view-root" class="view-root" aria-live="polite">
+        <div class="page-loader"><span></span><p>Loading workspace…</p></div>
+      </section>
+    </main>
+  </div>
+
+  <template id="empty-state-template">
+    <div class="empty-state"><div class="empty-icon">⌬</div><h3>No predictions yet</h3><p>Submit a validated protein sequence to start building your research history.</p><button class="button primary" data-view="predict">Create first prediction</button></div>
+  </template>
+
+  <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
+</body>
+</html>
